@@ -1,0 +1,173 @@
+import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import type { BookContent, BookMeta, Bookmark, Highlight, Position, Settings } from '../../types';
+
+interface PageFlowDB extends DBSchema {
+  books: { key: string; value: BookMeta };
+  files: { key: string; value: { id: string; blob: Blob } };
+  content: { key: string; value: BookContent };
+  positions: { key: string; value: Position };
+  bookmarks: { key: string; value: Bookmark; indexes: { byBook: string } };
+  highlights: { key: string; value: Highlight; indexes: { byBook: string } };
+  kv: { key: string; value: unknown };
+}
+
+let dbPromise: Promise<IDBPDatabase<PageFlowDB>> | null = null;
+
+function db() {
+  if (!dbPromise) {
+    dbPromise = openDB<PageFlowDB>('pageflow', 1, {
+      upgrade(d) {
+        d.createObjectStore('books', { keyPath: 'id' });
+        d.createObjectStore('files', { keyPath: 'id' });
+        d.createObjectStore('content', { keyPath: 'id' });
+        d.createObjectStore('positions', { keyPath: 'bookId' });
+        d.createObjectStore('bookmarks', { keyPath: 'id' }).createIndex('byBook', 'bookId');
+        d.createObjectStore('highlights', { keyPath: 'id' }).createIndex('byBook', 'bookId');
+        d.createObjectStore('kv');
+      },
+    });
+  }
+  return dbPromise;
+}
+
+type Listener = () => void;
+const listeners = new Set<Listener>();
+/** Lets hooks refresh after any library change. */
+export function onLibraryChange(fn: Listener) {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+function emit() {
+  listeners.forEach((l) => l());
+}
+
+export const storage = {
+  async listBooks(): Promise<BookMeta[]> {
+    return (await db()).getAll('books');
+  },
+  async getBook(id: string) {
+    return (await db()).get('books', id);
+  },
+  async getContent(id: string) {
+    return (await db()).get('content', id);
+  },
+  async getFile(id: string) {
+    return (await (await db()).get('files', id))?.blob;
+  },
+  async addBook(meta: BookMeta, blob: Blob, content: BookContent) {
+    const d = await db();
+    const tx = d.transaction(['books', 'files', 'content'], 'readwrite');
+    await Promise.all([tx.objectStore('books').put(meta), tx.objectStore('files').put({ id: meta.id, blob }), tx.objectStore('content').put(content), tx.done]);
+    emit();
+  },
+  async updateBook(id: string, patch: Partial<BookMeta>) {
+    const d = await db();
+    const cur = await d.get('books', id);
+    if (!cur) return;
+    await d.put('books', { ...cur, ...patch });
+    emit();
+  },
+  async deleteBook(id: string) {
+    const d = await db();
+    const bms = await d.getAllKeysFromIndex('bookmarks', 'byBook', id);
+    const hls = await d.getAllKeysFromIndex('highlights', 'byBook', id);
+    const tx = d.transaction(['books', 'files', 'content', 'positions', 'bookmarks', 'highlights'], 'readwrite');
+    await Promise.all([
+      tx.objectStore('books').delete(id),
+      tx.objectStore('files').delete(id),
+      tx.objectStore('content').delete(id),
+      tx.objectStore('positions').delete(id),
+      ...bms.map((k) => tx.objectStore('bookmarks').delete(k)),
+      ...hls.map((k) => tx.objectStore('highlights').delete(k)),
+      tx.done,
+    ]);
+    emit();
+  },
+  async getPosition(bookId: string) {
+    return (await db()).get('positions', bookId);
+  },
+  async savePosition(pos: Position) {
+    await (await db()).put('positions', pos);
+  },
+  async listBookmarks(bookId?: string): Promise<Bookmark[]> {
+    const d = await db();
+    const all = bookId ? await d.getAllFromIndex('bookmarks', 'byBook', bookId) : await d.getAll('bookmarks');
+    return all.sort((a, b) => b.createdAt - a.createdAt);
+  },
+  async putBookmark(b: Bookmark) {
+    await (await db()).put('bookmarks', b);
+    emit();
+  },
+  async deleteBookmark(id: string) {
+    await (await db()).delete('bookmarks', id);
+    emit();
+  },
+  async listHighlights(bookId: string): Promise<Highlight[]> {
+    return (await db()).getAllFromIndex('highlights', 'byBook', bookId);
+  },
+  async putHighlights(items: Highlight[]) {
+    const d = await db();
+    const tx = d.transaction('highlights', 'readwrite');
+    await Promise.all([...items.map((h) => tx.store.put(h)), tx.done]);
+  },
+  async deleteHighlights(ids: string[]) {
+    const d = await db();
+    const tx = d.transaction('highlights', 'readwrite');
+    await Promise.all([...ids.map((id) => tx.store.delete(id)), tx.done]);
+  },
+  async getSettings(): Promise<Partial<Settings> | undefined> {
+    return (await (await db()).get('kv', 'settings')) as Partial<Settings> | undefined;
+  },
+  async saveSettings(s: Settings) {
+    await (await db()).put('kv', s, 'settings');
+  },
+  /** Approximate bytes used by documents (files + parsed content). */
+  async documentBytes(): Promise<number> {
+    const d = await db();
+    const files = await d.getAll('files');
+    const books = await d.getAll('books');
+    const fileBytes = files.reduce((n, f) => n + (f.blob?.size ?? 0), 0);
+    // Parsed text is roughly the size of its characters; covers are data URLs.
+    const extra = books.reduce((n, b) => n + (b.coverUrl?.length ?? 0) + b.sentenceCount * 90, 0);
+    return fileBytes + extra;
+  },
+  async clearAll() {
+    const d = await db();
+    const stores = ['books', 'files', 'content', 'positions', 'bookmarks', 'highlights', 'kv'] as const;
+    const tx = d.transaction([...stores], "readwrite");
+    await Promise.all([...stores.map((s) => tx.objectStore(s).clear()), tx.done]);
+    emit();
+  },
+};
+
+/** Size of TTS model files cached by Transformers.js (Cache Storage), kept separate from documents. */
+export async function modelCacheBytes(): Promise<number> {
+  if (typeof caches === 'undefined') return 0;
+  try {
+    const cache = await caches.open('transformers-cache');
+    const keys = await cache.keys();
+    let total = 0;
+    for (const req of keys) {
+      const res = await cache.match(req);
+      const len = res?.headers.get('content-length');
+      if (len) total += Number(len);
+      else if (res) total += (await res.clone().blob()).size;
+    }
+    return total;
+  } catch {
+    return 0;
+  }
+}
+
+export async function clearModelCache(): Promise<void> {
+  if (typeof caches === 'undefined') return;
+  await caches.delete('transformers-cache');
+}
+
+export async function requestPersistentStorage() {
+  try {
+    if (navigator.storage?.persist && !(await navigator.storage.persisted())) await navigator.storage.persist();
+  } catch {
+    /* not supported */
+  }
+}

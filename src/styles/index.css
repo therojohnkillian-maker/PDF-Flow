@@ -1,0 +1,290 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Design tokens (RGB triplets so Tailwind can apply alpha). Approved PageFlow palette. */
+:root,
+[data-theme='light'] {
+  --bg: 247 244 236;
+  --surface: 255 254 250;
+  --ink: 36 40 34;
+  --muted: 112 120 112;
+  --primary: 24 60 50;
+  --on-primary: 243 246 239;
+  --secondary: 168 185 160;
+  --accent: 198 212 167;
+  --line: 228 224 211;
+  --sidebar: 238 240 230;
+  --danger: 138 59 46;
+  --narration: 198 212 167;
+  --user-hl: 244 226 158;
+  --search-hl: 255 214 120;
+  color-scheme: light;
+}
+
+[data-theme='sepia'] {
+  --bg: 241 230 207;
+  --surface: 249 241 224;
+  --ink: 59 50 38;
+  --muted: 122 106 84;
+  --primary: 46 70 52;
+  --on-primary: 249 241 224;
+  --secondary: 176 168 128;
+  --accent: 214 206 160;
+  --line: 224 208 178;
+  --sidebar: 235 222 194;
+  --danger: 140 60 40;
+  --narration: 212 206 156;
+  --user-hl: 240 210 140;
+  --search-hl: 250 200 110;
+  color-scheme: light;
+}
+
+[data-theme='dark'] {
+  --bg: 22 26 24;
+  --surface: 30 36 33;
+  --ink: 228 232 225;
+  --muted: 145 155 147;
+  --primary: 168 185 160;
+  --on-primary: 22 26 24;
+  --secondary: 110 132 108;
+  --accent: 52 78 66;
+  --line: 46 55 50;
+  --sidebar: 26 31 28;
+  --danger: 230 140 120;
+  --narration: 56 86 70;
+  --user-hl: 92 82 40;
+  --search-hl: 130 100 30;
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  @apply bg-bg font-sans text-ink antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+
+:focus-visible {
+  outline: 2px solid rgb(var(--primary));
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex select-none items-center justify-center gap-2 whitespace-nowrap rounded-full px-4 py-2 text-[13px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-primary {
+    @apply btn bg-primary text-onprimary hover:bg-primary/90;
+  }
+  .btn-ghost {
+    @apply btn border border-line bg-surface text-primary hover:bg-bg;
+  }
+  .btn-soft {
+    @apply btn bg-accent text-primary hover:bg-accent/80;
+  }
+  .btn-icon {
+    @apply inline-grid h-9 w-9 shrink-0 place-items-center rounded-full text-ink transition-colors hover:bg-ink/5 disabled:opacity-40;
+  }
+  .card {
+    @apply rounded-xl2 border border-line bg-surface;
+  }
+  .eyebrow {
+    @apply text-[11px] font-semibold uppercase tracking-[0.14em] text-muted;
+  }
+  .chip {
+    @apply rounded-full border border-line bg-surface px-3 py-1.5 text-xs font-medium tabular-nums text-ink transition-colors hover:border-primary/40;
+  }
+  .chip[aria-checked='true'],
+  .chip[aria-pressed='true'] {
+    @apply border-primary bg-primary text-onprimary;
+  }
+  .seg {
+    @apply inline-flex rounded-full border border-line bg-bg p-[3px];
+  }
+  .seg > button {
+    @apply rounded-full px-3 py-1.5 text-[12.5px] font-medium text-muted transition-colors;
+  }
+  .seg > button[aria-checked='true'] {
+    @apply bg-surface text-primary shadow-sm;
+  }
+  .range {
+    @apply h-1 w-full cursor-pointer appearance-none rounded-full bg-line accent-[rgb(var(--primary))];
+  }
+}
+
+/* Range input thumb */
+input[type='range'].range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  height: 18px;
+  width: 18px;
+  border-radius: 999px;
+  background: rgb(var(--surface));
+  border: 2px solid rgb(var(--primary));
+}
+input[type='range'].range::-moz-range-thumb {
+  height: 14px;
+  width: 14px;
+  border-radius: 999px;
+  background: rgb(var(--surface));
+  border: 2px solid rgb(var(--primary));
+}
+
+/* ---------- Reading surface ---------- */
+.reading {
+  font-family: var(--read-font);
+  font-size: var(--read-size);
+  line-height: var(--read-lh);
+  text-align: var(--read-align);
+  max-width: var(--read-width);
+  hyphens: auto;
+  -webkit-hyphens: auto;
+  overflow-wrap: break-word;
+}
+.reading p,
+.reading .li,
+.reading blockquote {
+  margin: 0 0 var(--read-para);
+}
+.reading blockquote {
+  border-left: 3px solid rgb(var(--line));
+  padding-left: 1em;
+  font-style: italic;
+}
+.reading .li {
+  padding-left: 1.2em;
+  position: relative;
+}
+.reading .li::before {
+  content: '•';
+  position: absolute;
+  left: 0.2em;
+  color: rgb(var(--muted));
+}
+.reading h1,
+.reading h2,
+.reading h3 {
+  font-weight: 500;
+  color: rgb(var(--primary));
+  line-height: 1.25;
+  text-align: left;
+  margin: 1.4em 0 0.8em;
+}
+.reading h1 {
+  font-size: 1.65em;
+}
+.reading h2 {
+  font-size: 1.35em;
+}
+.reading h3 {
+  font-size: 1.15em;
+}
+.reading .s {
+  border-radius: 3px;
+  transition: background-color 0.25s ease;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.reading .s.hl {
+  background: rgb(var(--user-hl));
+}
+.reading .s.now {
+  background: rgb(var(--narration));
+  box-shadow: 0 0 0 2px rgb(var(--narration));
+}
+.reading mark.q {
+  background: rgb(var(--search-hl));
+  color: inherit;
+  border-radius: 2px;
+}
+.reading .bm-flag {
+  scroll-margin-top: 120px;
+}
+
+/* ---------- PDF.js text layer (minimal subset of pdf_viewer.css) ---------- */
+.pdf-page {
+  position: relative;
+  background: white;
+  box-shadow: 0 22px 40px -30px rgb(24 60 50 / 0.45);
+  border: 1px solid rgb(var(--line));
+  margin: 0 auto;
+}
+.pdf-page canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.textLayer {
+  position: absolute;
+  text-align: initial;
+  inset: 0;
+  overflow: clip;
+  opacity: 1;
+  line-height: 1;
+  text-size-adjust: none;
+  -webkit-text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  z-index: 0;
+}
+.textLayer :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+}
+.textLayer span.markedContent {
+  top: 0;
+  height: 0;
+}
+.textLayer .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: 0;
+  cursor: default;
+  user-select: none;
+}
+.textLayer ::selection {
+  background: rgb(0 90 60 / 0.25);
+}
+.textLayer span.match {
+  background: rgb(255 200 60 / 0.45);
+  border-radius: 2px;
+}
+[data-theme='dark'] .pdf-page canvas {
+  filter: none;
+}
+
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.safe-top {
+  padding-top: env(safe-area-inset-top);
+}
+
+.scrollbar-thin {
+  scrollbar-width: thin;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+}

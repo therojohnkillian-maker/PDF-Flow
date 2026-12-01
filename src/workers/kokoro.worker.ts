@@ -1,0 +1,96 @@
+/// <reference lib="webworker" />
+/**
+ * Kokoro-82M runs here, off the main thread, so narration never freezes the interface.
+ * Messages in:  init { device, dtype? } | generate { id, text, voice } | cancel { ids? }
+ * Messages out: progress | ready | audio { id, samples, sampleRate } | error
+ */
+import { KokoroTTS } from 'kokoro-js';
+
+const MODEL_ID = 'onnx-community/Kokoro-82M-v1.0-ONNX';
+
+type InMsg =
+  | { type: 'init'; device: 'auto' | 'webgpu' | 'wasm' }
+  | { type: 'generate'; id: number; text: string; voice: string }
+  | { type: 'cancel' };
+
+let tts: KokoroTTS | null = null;
+let queue: { id: number; text: string; voice: string }[] = [];
+let busy = false;
+
+const post = (msg: unknown, transfer: Transferable[] = []) => (self as unknown as Worker).postMessage(msg, transfer);
+
+async function hasWebGPU(): Promise<boolean> {
+  try {
+    const gpu = (navigator as unknown as { gpu?: { requestAdapter(): Promise<unknown> } }).gpu;
+    if (!gpu) return false;
+    return !!(await gpu.requestAdapter());
+  } catch {
+    return false;
+  }
+}
+
+async function load(device: 'auto' | 'webgpu' | 'wasm') {
+  const useGpu = device === 'webgpu' || (device === 'auto' && (await hasWebGPU()));
+  const files = new Map<string, { loaded: number; total: number }>();
+  const progress_callback = (p: { status: string; file?: string; loaded?: number; total?: number }) => {
+    if (p.status === 'progress' && p.file) {
+      files.set(p.file, { loaded: p.loaded ?? 0, total: p.total ?? 0 });
+      let loaded = 0;
+      let total = 0;
+      files.forEach((f) => {
+        loaded += f.loaded;
+        total += f.total;
+      });
+      post({ type: 'progress', loaded, total });
+    }
+  };
+  const attempt = async (backend: 'webgpu' | 'wasm') =>
+    KokoroTTS.from_pretrained(MODEL_ID, { dtype: backend === 'webgpu' ? 'fp32' : 'q8', device: backend, progress_callback });
+
+  let backend: 'webgpu' | 'wasm' = useGpu ? 'webgpu' : 'wasm';
+  try {
+    tts = await attempt(backend);
+  } catch (err) {
+    if (backend === 'webgpu') {
+      post({ type: 'notice', message: 'WebGPU failed to start, switching to WebAssembly.' });
+      backend = 'wasm';
+      tts = await attempt('wasm');
+    } else throw err;
+  }
+  const voices = Object.entries(tts.voices).map(([id, v]) => ({ id, ...(v as Record<string, string>) }));
+  post({ type: 'ready', backend, voices });
+}
+
+async function pump() {
+  if (busy || !tts) return;
+  const job = queue.shift();
+  if (!job) return;
+  busy = true;
+  try {
+    const audio = await tts.generate(job.text, { voice: job.voice as never, speed: 1 });
+    const samples = audio.audio as Float32Array;
+    post({ type: 'audio', id: job.id, samples, sampleRate: audio.sampling_rate }, [samples.buffer]);
+  } catch (err) {
+    post({ type: 'genError', id: job.id, message: (err as Error)?.message ?? String(err) });
+  } finally {
+    busy = false;
+    void pump();
+  }
+}
+
+self.onmessage = async (e: MessageEvent<InMsg>) => {
+  const msg = e.data;
+  if (msg.type === 'init') {
+    if (tts) return;
+    try {
+      await load(msg.device);
+    } catch (err) {
+      post({ type: 'error', message: (err as Error)?.message ?? String(err) });
+    }
+  } else if (msg.type === 'generate') {
+    queue.push(msg);
+    void pump();
+  } else if (msg.type === 'cancel') {
+    queue = [];
+  }
+};

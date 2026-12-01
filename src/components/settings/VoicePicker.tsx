@@ -1,0 +1,215 @@
+import { Cpu, Download, Play, Square, Globe } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { VoiceInfo } from '../../types';
+import { useSettings } from '../../hooks/useSettings';
+import { useKokoro, usePlayer } from '../../hooks/useStores';
+import { kokoro } from '../../services/tts/kokoroClient';
+import { listWebVoices, speakWeb, webSpeechSupported } from '../../services/tts/webSpeech';
+import { player } from '../../services/player/PlayerService';
+import { ProgressBar } from '../common/ProgressBar';
+import { formatBytes } from '../../utils/format';
+import { Spinner } from '../audio/icons';
+
+const SAMPLE = 'The wood told you where it wanted to be cut, and a hurried hand would only argue with it.';
+
+export function EngineStatus() {
+  const k = useKokoro();
+  const p = usePlayer();
+  const dot = k.status === 'ready' ? 'bg-[#5E8F6E]' : k.status === 'error' ? 'bg-danger' : k.status === 'loading' ? 'bg-[#B98A3E]' : 'bg-muted';
+  return (
+    <div className="card flex flex-col gap-2.5 p-4">
+      <div className="flex items-center gap-2.5 text-[13px] font-semibold">
+        <span className={`h-2 w-2 rounded-full ${dot}`} aria-hidden />
+        {k.status === 'ready' && `Kokoro-82M ready`}
+        {k.status === 'loading' && 'Downloading Kokoro-82M…'}
+        {k.status === 'idle' && 'Kokoro-82M not loaded yet'}
+        {k.status === 'error' && 'Kokoro-82M unavailable'}
+      </div>
+      {k.status === 'loading' && (
+        <>
+          <ProgressBar value={k.total ? k.loaded / k.total : 0.02} label="Model download" />
+          <span className="text-xs text-muted">{k.total ? `${formatBytes(k.loaded)} of ${formatBytes(k.total)}` : 'Connecting…'}</span>
+        </>
+      )}
+      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
+        {k.backend && (
+          <span>
+            Backend <b className="font-semibold text-ink">{k.backend === 'webgpu' ? 'WebGPU' : 'WebAssembly'}</b>
+          </span>
+        )}
+        <span>
+          Active engine <b className="font-semibold text-ink">{p.engine === 'kokoro' ? 'Kokoro' : p.engine === 'webspeech' ? 'Browser voice' : 'None yet'}</b>
+        </span>
+      </div>
+      {k.notice && <p className="text-xs text-muted">{k.notice}</p>}
+      {k.error && <p className="text-xs leading-relaxed text-danger">{k.error}</p>}
+    </div>
+  );
+}
+
+function VoiceRow({ v, selected, onSelect, previewing, onPreview }: { v: VoiceInfo; selected: boolean; onSelect: () => void; previewing: boolean; onPreview: () => void }) {
+  return (
+    <div className={`flex items-center gap-3 border-b border-line px-3.5 py-2.5 text-[13.5px] last:border-b-0 ${selected ? 'bg-accent/40' : 'bg-surface'}`}>
+      <button role="radio" aria-checked={selected} onClick={onSelect} className="flex min-w-0 flex-1 items-center gap-3 text-left">
+        <span className={`grid h-4 w-4 shrink-0 place-items-center rounded-full border-[1.5px] ${selected ? 'border-primary' : 'border-muted'}`}>{selected && <span className="h-2 w-2 rounded-full bg-primary" />}</span>
+        <span className="min-w-0">
+          <span className="block truncate font-medium">{v.name}</span>
+          <span className="block truncate text-xs text-muted">
+            {v.gender !== 'Unknown' ? `${v.gender} · ` : ''}
+            {v.accent}
+            {v.grade ? ` · ${v.engine === 'kokoro' ? `Quality ${v.grade}` : v.grade}` : ''}
+          </span>
+        </span>
+      </button>
+      <button className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-line bg-bg text-primary" aria-label={previewing ? `Stop preview of ${v.name}` : `Preview ${v.name}`} onClick={onPreview}>
+        {previewing ? <Square size={11} fill="currentColor" /> : <Play size={12} fill="currentColor" />}
+      </button>
+    </div>
+  );
+}
+
+export function VoicePicker() {
+  const { settings, update } = useSettings();
+  const k = useKokoro();
+  const [webVoices, setWebVoices] = useState<VoiceInfo[]>([]);
+  const [gender, setGender] = useState<'all' | 'Female' | 'Male'>('all');
+  const [accent, setAccent] = useState('all');
+  const [previewing, setPreviewing] = useState<string | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const audio = useRef<HTMLAudioElement | null>(null);
+  const webStop = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    listWebVoices().then(setWebVoices);
+  }, []);
+
+  const showKokoro = settings.engine !== 'webspeech';
+  const voices = showKokoro ? k.voices : webVoices;
+  const accents = useMemo(() => [...new Set(voices.map((v) => v.accent))].sort(), [voices]);
+  const filtered = voices.filter((v) => (gender === 'all' || v.gender === gender) && (accent === 'all' || v.accent === accent));
+  const selectedId = showKokoro ? settings.kokoroVoice : settings.webVoiceURI;
+
+  const stopPreview = () => {
+    audio.current?.pause();
+    webStop.current?.();
+    setPreviewing(null);
+  };
+  useEffect(() => stopPreview, []);
+
+  const preview = async (v: VoiceInfo) => {
+    if (previewing === v.id) return stopPreview();
+    stopPreview();
+    if (player.getState().status === 'playing') player.pause();
+    setPreviewing(v.id);
+    if (v.engine === 'kokoro') {
+      try {
+        setPreviewBusy(true);
+        const a = await kokoro.generate(SAMPLE, v.id);
+        setPreviewBusy(false);
+        audio.current = audio.current ?? new Audio();
+        audio.current.src = a.url;
+        audio.current.playbackRate = settings.speed;
+        audio.current.onended = () => setPreviewing(null);
+        await audio.current.play();
+      } catch {
+        setPreviewBusy(false);
+        setPreviewing(null);
+      }
+    } else {
+      const h = speakWeb(SAMPLE, { voiceURI: v.id, rate: settings.speed, volume: settings.volume });
+      webStop.current = h.cancel;
+      h.done.finally(() => setPreviewing((cur) => (cur === v.id ? null : cur)));
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Narration engine">
+        <button role="radio" aria-checked={settings.engine !== 'webspeech'} onClick={() => update({ engine: 'auto' })} className={`flex flex-col gap-2 rounded-xl border p-4 text-left text-[13px] ${settings.engine !== 'webspeech' ? 'border-[1.5px] border-primary bg-surface' : 'border-line bg-bg'}`}>
+          <span className="flex items-center justify-between font-semibold">
+            <span className="flex items-center gap-2">
+              <Cpu size={15} /> Kokoro-82M
+            </span>
+            <span className="rounded-full bg-accent px-2 py-0.5 text-[11px] text-primary">Recommended</span>
+          </span>
+          <span className="leading-relaxed text-muted">Natural neural voices generated on this device. Uses WebGPU when available, WebAssembly otherwise. Downloads once (about 90–330 MB depending on backend), then loads from cache.</span>
+        </button>
+        <button role="radio" aria-checked={settings.engine === 'webspeech'} disabled={!webSpeechSupported()} onClick={() => update({ engine: 'webspeech' })} className={`flex flex-col gap-2 rounded-xl border p-4 text-left text-[13px] disabled:opacity-50 ${settings.engine === 'webspeech' ? 'border-[1.5px] border-primary bg-surface' : 'border-line bg-bg'}`}>
+          <span className="flex items-center justify-between font-semibold">
+            <span className="flex items-center gap-2">
+              <Globe size={15} /> Browser voices
+            </span>
+            <span className="rounded-full bg-line px-2 py-0.5 text-[11px] text-muted">Fallback</span>
+          </span>
+          <span className="leading-relaxed text-muted">Uses the Web Speech API built into your browser. No download, but quality varies a lot by device, operating system and browser. {webVoices.length ? `${webVoices.length} English voices found on this device.` : webSpeechSupported() ? '' : 'Not available in this browser.'}</span>
+        </button>
+      </div>
+
+      {showKokoro && (
+        <label className="flex items-center justify-between gap-3 text-[13px]">
+          <span className="font-medium">If Kokoro can't start</span>
+          <select value={settings.engine} onChange={(e) => update({ engine: e.target.value as 'auto' | 'kokoro' })} className="rounded-full border border-line bg-surface px-3 py-1.5">
+            <option value="auto">Fall back to browser voice</option>
+            <option value="kokoro">Show an error instead</option>
+          </select>
+        </label>
+      )}
+      {showKokoro && (
+        <label className="flex items-center justify-between gap-3 text-[13px]">
+          <span className="font-medium">Kokoro backend</span>
+          <select value={settings.kokoroDevice} onChange={(e) => update({ kokoroDevice: e.target.value as 'auto' | 'webgpu' | 'wasm' })} className="rounded-full border border-line bg-surface px-3 py-1.5" aria-describedby="backend-note">
+            <option value="auto">Automatic (WebGPU if available)</option>
+            <option value="webgpu">WebGPU (faster, larger download)</option>
+            <option value="wasm">WebAssembly (smaller download)</option>
+          </select>
+        </label>
+      )}
+      {showKokoro && k.status !== 'idle' && settings.kokoroDevice !== 'auto' && (
+        <p id="backend-note" className="-mt-2 text-xs text-muted">
+          A backend change applies after you reload the page.
+        </p>
+      )}
+
+      {showKokoro && k.status !== 'ready' ? (
+        <div className="flex flex-col items-start gap-3 rounded-xl border border-dashed border-line p-4 text-[13px] text-muted">
+          <p className="leading-relaxed">Kokoro's voice list appears once the model is loaded. It downloads automatically the first time you press Listen, or you can load it now.</p>
+          <button className="btn-soft" disabled={k.status === 'loading'} onClick={() => kokoro.init(settings.kokoroDevice).catch(() => undefined)}>
+            {k.status === 'loading' ? <Spinner size={14} /> : <Download size={15} />} {k.status === 'loading' ? 'Downloading…' : k.status === 'error' ? 'Try again' : 'Load Kokoro voices'}
+          </button>
+        </div>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="seg" role="radiogroup" aria-label="Voice gender">
+              {(['all', 'Female', 'Male'] as const).map((g) => (
+                <button key={g} role="radio" aria-checked={gender === g} onClick={() => setGender(g)}>
+                  {g === 'all' ? 'All voices' : g}
+                </button>
+              ))}
+            </div>
+            {accents.length > 1 && (
+              <select aria-label="Accent" value={accent} onChange={(e) => setAccent(e.target.value)} className="rounded-full border border-line bg-surface px-3 py-1.5 text-[13px]">
+                <option value="all">All accents</option>
+                {accents.map((a) => (
+                  <option key={a}>{a}</option>
+                ))}
+              </select>
+            )}
+            {previewBusy && (
+              <span className="flex items-center gap-1.5 text-xs text-muted">
+                <Spinner size={12} /> Generating preview…
+              </span>
+            )}
+          </div>
+          {!showKokoro && webVoices.some((v) => v.gender === 'Unknown') && gender !== 'all' && <p className="text-xs text-muted">Most browsers don't report a voice's gender, so some voices only appear under All voices.</p>}
+          <div className="max-h-[340px] overflow-y-auto rounded-xl border border-line scrollbar-thin" role="radiogroup" aria-label="Voices">
+            {filtered.length === 0 && <p className="p-4 text-sm text-muted">No voices match these filters.</p>}
+            {filtered.map((v) => (
+              <VoiceRow key={v.id} v={v} selected={selectedId === v.id || (!selectedId && !showKokoro && v === filtered[0])} previewing={previewing === v.id} onSelect={() => update(showKokoro ? { kokoroVoice: v.id } : { webVoiceURI: v.id })} onPreview={() => preview(v)} />
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,650 @@
+/**
+ * The narration engine shared by the whole app (reader, mini-player, full player).
+ *
+ * Text is spoken sentence by sentence. Each sentence is one narration unit, which gives exact
+ * sentence-level highlighting. With Kokoro, upcoming sentences are generated in a Web Worker and
+ * queued while the current one plays. Speed uses the audio element's playbackRate (pitch preserved),
+ * so changes take effect immediately. The Web Speech API is the fallback engine.
+ */
+import type { BookContent, BookMeta, Loc, Settings } from '../../types';
+import { DEFAULT_SETTINGS } from '../../types';
+import { storage } from '../storage/db';
+import { kokoro, type GeneratedAudio } from '../tts/kokoroClient';
+import { speakWeb, webSpeechSupported } from '../tts/webSpeech';
+
+export type PlayerStatus = 'idle' | 'preparing' | 'playing' | 'paused' | 'ended' | 'error';
+export type ActiveEngine = 'kokoro' | 'webspeech';
+
+export interface PlayerState {
+  book?: Pick<BookMeta, 'id' | 'title' | 'author' | 'coverUrl' | 'format'>;
+  chapter: number;
+  block: number;
+  sentence: number;
+  chapterTitle: string;
+  chapterCount: number;
+  status: PlayerStatus;
+  engine?: ActiveEngine;
+  speed: number;
+  volume: number;
+  /** Seconds of narration (at 1×) before the current point in this chapter. */
+  elapsed: number;
+  /** Estimated seconds of narration (at 1×) in this chapter. */
+  total: number;
+  unitIndex: number;
+  unitCount: number;
+  sleepEndsAt?: number;
+  error?: string;
+  notice?: string;
+}
+
+interface Unit {
+  block: number;
+  sentence: number;
+  text: string;
+}
+
+const CHARS_PER_SECOND = 14.5;
+const PREFETCH = 3;
+const SILENT_WAV = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAACABAAZGF0YQAAAAA=';
+
+const estimate = (text: string) => Math.max(0.6, text.length / CHARS_PER_SECOND);
+const unitKey = (c: number, b: number, s: number) => `${c}:${b}:${s}`;
+
+class PlayerService {
+  private state: PlayerState = {
+    chapter: 0,
+    block: 0,
+    sentence: 0,
+    chapterTitle: '',
+    chapterCount: 0,
+    status: 'idle',
+    speed: 1,
+    volume: 1,
+    elapsed: 0,
+    total: 0,
+    unitIndex: 0,
+    unitCount: 0,
+  };
+  private listeners = new Set<() => void>();
+  private settings: Settings = DEFAULT_SETTINGS;
+  private content?: BookContent;
+  private units: Unit[] = [];
+  private durations = new Map<string, number>();
+  private cache = new Map<string, Promise<GeneratedAudio>>();
+  private audio: HTMLAudioElement | null = null;
+  private token = 0;
+  private webHandle: { cancel: () => void } | null = null;
+  private sleepTimer: ReturnType<typeof setTimeout> | null = null;
+  private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  private unlocked = false;
+  private pendingOffset = 0;
+
+  getState = () => this.state;
+  subscribe = (fn: () => void) => {
+    this.listeners.add(fn);
+    return () => {
+      this.listeners.delete(fn);
+    };
+  };
+  private set(patch: Partial<PlayerState>) {
+    this.state = { ...this.state, ...patch };
+    this.listeners.forEach((l) => l());
+  }
+
+  configure(settings: Settings) {
+    const voiceChanged = settings.kokoroVoice !== this.settings.kokoroVoice || settings.webVoiceURI !== this.settings.webVoiceURI;
+    const engineChanged = settings.engine !== this.settings.engine;
+    this.settings = settings;
+    if (settings.speed !== this.state.speed) this.applySpeed(settings.speed);
+    if (settings.volume !== this.state.volume) {
+      this.set({ volume: settings.volume });
+      if (this.audio) this.audio.volume = settings.volume;
+    }
+    if ((voiceChanged || engineChanged) && this.state.book) {
+      this.clearCache();
+      if (engineChanged) this.set({ engine: undefined });
+      if (this.state.status === 'playing' || this.state.status === 'preparing') this.restartCurrent();
+    }
+  }
+
+  // ---------- Loading ----------
+
+  async load(book: BookMeta, content: BookContent, start: Loc, opts: { autoplay?: boolean; offset?: number } = {}) {
+    if (this.state.book?.id === book.id && this.content) {
+      this.jump(start, opts.autoplay ?? this.isActive());
+      return;
+    }
+    this.token++;
+    this.stopAudio();
+    this.clearCache();
+    this.durations.clear();
+    this.units = [];
+    this.content = content;
+    this.pendingOffset = opts.offset ?? 0;
+    this.set({
+      book: { id: book.id, title: book.title, author: book.author, coverUrl: book.coverUrl, format: book.format },
+      chapterCount: content.chapters.length,
+      status: 'paused',
+      error: undefined,
+      notice: undefined,
+    });
+    this.setLocation(start);
+    this.updateMediaSession();
+    if (opts.autoplay) await this.play();
+  }
+
+  close() {
+    this.stopAudio();
+    this.clearCache();
+    this.content = undefined;
+    this.units = [];
+    this.clearSleep();
+    this.set({ book: undefined, status: 'idle', unitCount: 0, unitIndex: 0 });
+  }
+
+  private isActive() {
+    return this.state.status === 'playing' || this.state.status === 'preparing';
+  }
+
+  private setLocation(loc: Loc) {
+    if (!this.content) return;
+    const chapter = Math.min(Math.max(loc.chapter, 0), this.content.chapters.length - 1);
+    const ch = this.content.chapters[chapter];
+    if (chapter !== this.state.chapter || !this.units.length) {
+      this.units = [];
+      ch.blocks.forEach((b, bi) => b.sentences.forEach((s, si) => this.units.push({ block: bi, sentence: si, text: s })));
+    }
+    let idx = this.units.findIndex((u) => u.block === loc.block && u.sentence === loc.sentence);
+    if (idx < 0) idx = this.units.findIndex((u) => u.block >= loc.block);
+    if (idx < 0) idx = 0;
+    const unit = this.units[idx];
+    this.set({
+      chapter,
+      chapterTitle: ch.title,
+      block: unit?.block ?? 0,
+      sentence: unit?.sentence ?? 0,
+      unitIndex: idx,
+      unitCount: this.units.length,
+      total: this.units.reduce((n, u) => n + this.durationOf(chapter, u), 0),
+      elapsed: this.elapsedBefore(idx),
+    });
+    this.scheduleSave();
+  }
+
+  private durationOf(chapter: number, u: Unit) {
+    return this.durations.get(unitKey(chapter, u.block, u.sentence)) ?? estimate(u.text);
+  }
+  private elapsedBefore(idx: number) {
+    let n = 0;
+    for (let i = 0; i < idx; i++) n += this.durationOf(this.state.chapter, this.units[i]);
+    return n;
+  }
+
+  // ---------- Transport ----------
+
+  /** Must be called from a user gesture the first time (iOS Safari audio unlock). */
+  private unlock() {
+    if (this.unlocked) return;
+    const el = this.el();
+    el.src = SILENT_WAV;
+    el.play().then(() => el.pause()).catch(() => undefined);
+    this.unlocked = true;
+  }
+
+  private el(): HTMLAudioElement {
+    if (!this.audio) {
+      const a = new Audio();
+      a.preload = 'auto';
+      (a as HTMLAudioElement & { preservesPitch?: boolean; webkitPreservesPitch?: boolean }).preservesPitch = true;
+      (a as HTMLAudioElement & { webkitPreservesPitch?: boolean }).webkitPreservesPitch = true;
+      a.addEventListener('ended', () => this.onUnitEnded());
+      a.addEventListener('timeupdate', () => {
+        if (this.state.engine === 'kokoro' && this.state.status === 'playing') this.set({ elapsed: this.elapsedBefore(this.state.unitIndex) + a.currentTime });
+      });
+      this.audio = a;
+    }
+    return this.audio;
+  }
+
+  async play() {
+    if (!this.content || !this.units.length) return;
+    this.unlock();
+    if (this.state.status === 'ended') this.jump({ chapter: 0, block: 0, sentence: 0 }, false);
+    const token = ++this.token;
+    this.set({ status: 'preparing', error: undefined });
+    const engine = await this.ensureEngine();
+    if (token !== this.token) return;
+    if (!engine) return;
+    const resumeOffset = this.pendingOffset;
+    this.pendingOffset = 0;
+    if (engine === 'kokoro') {
+      const el = this.el();
+      // Resume a paused sentence in place rather than regenerating it.
+      if (el.src.startsWith('blob:') && el.dataset.key === this.currentKey() && el.currentTime > 0 && !el.ended) {
+        el.playbackRate = this.state.speed;
+        el.volume = this.state.volume;
+        try {
+          await el.play();
+          this.set({ status: 'playing' });
+          this.setMediaPlaying(true);
+          this.prefetch();
+          return;
+        } catch {
+          /* fall through and reload */
+        }
+      }
+      await this.playKokoro(token, resumeOffset);
+    } else {
+      this.playWeb(token);
+    }
+  }
+
+  pause() {
+    this.token++;
+    if (this.state.engine === 'kokoro') this.audio?.pause();
+    if (this.state.engine === 'webspeech') {
+      this.webHandle?.cancel();
+      this.webHandle = null;
+    }
+    if (this.state.book) this.set({ status: 'paused' });
+    this.setMediaPlaying(false);
+    this.scheduleSave(true);
+  }
+
+  toggle() {
+    if (this.isActive()) this.pause();
+    else void this.play();
+  }
+
+  /** Jump to a sentence. Keeps playing if narration was active. */
+  jump(loc: Loc, keepPlaying = this.isActive()) {
+    this.token++;
+    this.stopAudio();
+    kokoro.cancelQueued();
+    this.dropStalePromises();
+    this.setLocation(loc);
+    if (keepPlaying) void this.play();
+    else if (this.state.book) this.set({ status: 'paused' });
+  }
+
+  nextSentence() {
+    this.step(1);
+  }
+  prevSentence() {
+    this.step(-1);
+  }
+  private step(delta: number) {
+    const idx = this.state.unitIndex + delta;
+    if (idx >= 0 && idx < this.units.length) {
+      const u = this.units[idx];
+      this.jump({ chapter: this.state.chapter, block: u.block, sentence: u.sentence });
+    } else if (idx >= this.units.length) this.nextChapter();
+    else if (idx < 0 && this.state.chapter > 0) this.goToChapter(this.state.chapter - 1, true);
+  }
+
+  nextParagraph() {
+    const cur = this.state.block;
+    const u = this.units.find((x) => x.block > cur);
+    if (u) this.jump({ chapter: this.state.chapter, block: u.block, sentence: 0 });
+    else this.nextChapter();
+  }
+  prevParagraph() {
+    const cur = this.state.block;
+    // Within the first sentence of a paragraph, go to the previous paragraph; otherwise restart this one.
+    const target = this.state.sentence > 0 ? cur : cur - 1;
+    if (target < 0) {
+      if (this.state.chapter > 0) this.goToChapter(this.state.chapter - 1, true);
+      return;
+    }
+    const u = this.units.find((x) => x.block >= target);
+    if (u) this.jump({ chapter: this.state.chapter, block: u.block, sentence: 0 });
+  }
+
+  goToChapter(chapter: number, atEnd = false) {
+    if (!this.content || chapter < 0 || chapter >= this.content.chapters.length) return;
+    const blocks = this.content.chapters[chapter].blocks;
+    if (atEnd && blocks.length) {
+      const lb = blocks.length - 1;
+      this.jump({ chapter, block: lb, sentence: 0 });
+    } else this.jump({ chapter, block: 0, sentence: 0 });
+  }
+  nextChapter() {
+    if (this.content && this.state.chapter < this.content.chapters.length - 1) this.goToChapter(this.state.chapter + 1);
+  }
+
+  /** Rewind or fast-forward by seconds, crossing sentence boundaries when needed. */
+  skip(seconds: number) {
+    if (!this.units.length) return;
+    if (this.state.engine === 'kokoro' && this.audio && this.audio.src.startsWith('blob:')) {
+      const el = this.audio;
+      const t = el.currentTime + seconds;
+      const dur = isFinite(el.duration) ? el.duration : this.durationOf(this.state.chapter, this.units[this.state.unitIndex]);
+      if (t >= 0 && t < dur) {
+        el.currentTime = t;
+        this.set({ elapsed: this.elapsedBefore(this.state.unitIndex) + t });
+        return;
+      }
+    }
+    // Walk across sentences using known or estimated durations.
+    const offsetNow = this.state.engine === 'kokoro' && this.audio ? this.audio.currentTime : 0;
+    let target = this.elapsedBefore(this.state.unitIndex) + offsetNow + seconds;
+    target = Math.max(0, Math.min(target, this.state.total - 0.1));
+    this.seekSeconds(target);
+  }
+
+  /** Seek to a fraction (0..1) of the current chapter. */
+  seekFraction(f: number) {
+    this.seekSeconds(Math.max(0, Math.min(1, f)) * this.state.total);
+  }
+
+  private seekSeconds(target: number) {
+    let acc = 0;
+    for (let i = 0; i < this.units.length; i++) {
+      const d = this.durationOf(this.state.chapter, this.units[i]);
+      if (acc + d > target || i === this.units.length - 1) {
+        const u = this.units[i];
+        this.pendingOffset = this.state.engine === 'kokoro' ? Math.max(0, target - acc) : 0;
+        const keep = this.isActive();
+        const offset = this.pendingOffset;
+        this.jump({ chapter: this.state.chapter, block: u.block, sentence: u.sentence }, false);
+        this.pendingOffset = offset;
+        if (keep) void this.play();
+        return;
+      }
+      acc += d;
+    }
+  }
+
+  setSpeed(speed: number) {
+    this.applySpeed(speed);
+  }
+
+  private applySpeed(speed: number) {
+    const s = Math.min(3, Math.max(0.5, Math.round(speed * 100) / 100));
+    this.set({ speed: s });
+    if (this.audio) this.audio.playbackRate = s;
+    // Browser speech cannot change rate mid-utterance, so restart the sentence at the new rate.
+    if (this.state.engine === 'webspeech' && this.state.status === 'playing') this.restartCurrent();
+  }
+
+  setSleepTimer(minutes: number | null) {
+    this.clearSleep();
+    if (!minutes) {
+      this.set({ sleepEndsAt: undefined });
+      return;
+    }
+    const ms = minutes * 60_000;
+    this.sleepTimer = setTimeout(() => {
+      this.pause();
+      this.set({ sleepEndsAt: undefined, notice: 'Sleep timer ended. Narration paused.' });
+    }, ms);
+    this.set({ sleepEndsAt: Date.now() + ms });
+  }
+  private clearSleep() {
+    if (this.sleepTimer) clearTimeout(this.sleepTimer);
+    this.sleepTimer = null;
+  }
+
+  dismissNotice() {
+    this.set({ notice: undefined });
+  }
+
+  // ---------- Engines ----------
+
+  private async ensureEngine(): Promise<ActiveEngine | null> {
+    if (this.state.engine === 'kokoro' && kokoro.getState().status === 'ready') return 'kokoro';
+    if (this.state.engine === 'webspeech' && this.settings.engine !== 'kokoro') return 'webspeech';
+    const choice = this.settings.engine;
+    if (choice === 'webspeech') {
+      if (!webSpeechSupported()) return this.fail('Browser speech is not available in this browser. Choose Kokoro in Settings.');
+      this.set({ engine: 'webspeech' });
+      return 'webspeech';
+    }
+    try {
+      if (kokoro.getState().status !== 'ready') this.set({ notice: 'Preparing the Kokoro voice model. The first download takes a minute; after that it loads from cache.' });
+      await kokoro.init(this.settings.kokoroDevice);
+      this.set({ engine: 'kokoro', notice: undefined });
+      return 'kokoro';
+    } catch (e) {
+      if (choice === 'auto' && webSpeechSupported()) {
+        this.set({ engine: 'webspeech', notice: `Kokoro could not start (${(e as Error).message}). Using your browser's voice instead.` });
+        return 'webspeech';
+      }
+      return this.fail(`Kokoro could not start: ${(e as Error).message}`);
+    }
+  }
+
+  private fail(message: string): null {
+    this.set({ status: 'error', error: message });
+    return null;
+  }
+
+  private currentKey() {
+    return unitKey(this.state.chapter, this.state.block, this.state.sentence);
+  }
+
+  private getAudio(chapter: number, u: Unit): Promise<GeneratedAudio> {
+    const key = unitKey(chapter, u.block, u.sentence);
+    let p = this.cache.get(key);
+    if (!p) {
+      p = kokoro.generate(u.text, this.settings.kokoroVoice);
+      p.then(
+        (a) => this.durations.set(key, a.duration),
+        () => this.cache.delete(key),
+      );
+      this.cache.set(key, p);
+      this.trimCache();
+    }
+    return p;
+  }
+
+  private prefetch() {
+    const start = this.state.unitIndex + 1;
+    for (let i = start; i < Math.min(start + PREFETCH, this.units.length); i++) void this.getAudio(this.state.chapter, this.units[i]).catch(() => undefined);
+  }
+
+  private async playKokoro(token: number, offset = 0): Promise<void> {
+    const u = this.units[this.state.unitIndex];
+    if (!u) return;
+    let audio: GeneratedAudio;
+    try {
+      this.set({ status: 'preparing' });
+      audio = await this.getAudio(this.state.chapter, u);
+    } catch (e) {
+      if (token !== this.token) return;
+      if ((e as Error).message === 'cancelled') {
+        this.cache.delete(this.currentKey());
+        return this.playKokoro(token, offset);
+      }
+      this.fail(`Narration failed: ${(e as Error).message}`);
+      return;
+    }
+    if (token !== this.token) return;
+    const el = this.el();
+    el.src = audio.url;
+    el.dataset.key = this.currentKey();
+    el.playbackRate = this.state.speed;
+    el.volume = this.state.volume;
+    if (offset > 0) {
+      await new Promise<void>((res) => {
+        el.addEventListener('loadedmetadata', () => res(), { once: true });
+        setTimeout(res, 500);
+      });
+      el.currentTime = Math.min(offset, Math.max(0, audio.duration - 0.05));
+    }
+    try {
+      await el.play();
+    } catch (e) {
+      if (token !== this.token) return;
+      // Autoplay was blocked (no recent tap). Wait for the user to press play.
+      this.set({ status: 'paused', notice: 'Tap play to start narration.' });
+      return;
+    }
+    if (token !== this.token) return;
+    el.playbackRate = this.state.speed; // some browsers reset rate on src change
+    this.set({ status: 'playing', total: this.units.reduce((n, x) => n + this.durationOf(this.state.chapter, x), 0) });
+    this.setMediaPlaying(true);
+    this.prefetch();
+  }
+
+  private playWeb(token: number) {
+    const u = this.units[this.state.unitIndex];
+    if (!u) return;
+    this.webHandle?.cancel();
+    const handle = speakWeb(u.text, { voiceURI: this.settings.webVoiceURI, rate: this.state.speed, volume: this.state.volume });
+    this.webHandle = handle;
+    this.set({ status: 'playing', elapsed: this.elapsedBefore(this.state.unitIndex) });
+    this.setMediaPlaying(true);
+    handle.done.then(
+      () => {
+        if (token === this.token) this.onUnitEnded();
+      },
+      (err: Error) => {
+        if (token !== this.token || err.message === 'cancelled') return;
+        this.fail(err.message);
+      },
+    );
+  }
+
+  private onUnitEnded() {
+    if (this.state.status !== 'playing') return;
+    const next = this.state.unitIndex + 1;
+    const token = ++this.token;
+    if (next < this.units.length) {
+      const u = this.units[next];
+      this.setLocation({ chapter: this.state.chapter, block: u.block, sentence: u.sentence });
+      if (this.state.engine === 'kokoro') void this.playKokoro(token);
+      else this.playWeb(token);
+      return;
+    }
+    // End of chapter
+    if (this.content && this.settings.continuousPlayback && this.state.chapter < this.content.chapters.length - 1) {
+      this.setLocation({ chapter: this.state.chapter + 1, block: 0, sentence: 0 });
+      this.clearCache();
+      if (this.state.engine === 'kokoro') void this.playKokoro(token);
+      else this.playWeb(token);
+    } else {
+      const atBookEnd = !this.content || this.state.chapter >= this.content.chapters.length - 1;
+      this.set({ status: atBookEnd ? 'ended' : 'paused', notice: atBookEnd ? 'You reached the end of the book.' : 'End of chapter.' });
+      this.setMediaPlaying(false);
+    }
+  }
+
+  private restartCurrent() {
+    const loc = { chapter: this.state.chapter, block: this.state.block, sentence: this.state.sentence };
+    this.jump(loc, true);
+  }
+
+  private stopAudio() {
+    if (this.audio) {
+      this.audio.pause();
+      this.audio.removeAttribute('src');
+      delete this.audio.dataset.key;
+      this.audio.load();
+    }
+    this.webHandle?.cancel();
+    this.webHandle = null;
+  }
+
+  private dropStalePromises() {
+    // Pending (unresolved) generations were rejected by cancelQueued; resolved ones stay reusable.
+    for (const [key, p] of this.cache) {
+      let settled = false;
+      p.then(
+        () => (settled = true),
+        () => (settled = true),
+      );
+      queueMicrotask(() => {
+        if (!settled) this.cache.delete(key);
+      });
+    }
+  }
+
+  private trimCache() {
+    if (this.cache.size <= 24) return;
+    const keys = [...this.cache.keys()];
+    for (const key of keys.slice(0, this.cache.size - 24)) {
+      if (key === this.currentKey()) continue;
+      this.cache.get(key)?.then((a) => URL.revokeObjectURL(a.url), () => undefined);
+      this.cache.delete(key);
+    }
+  }
+
+  private clearCache() {
+    kokoro.cancelQueued();
+    this.cache.forEach((p) => p.then((a) => URL.revokeObjectURL(a.url), () => undefined));
+    this.cache.clear();
+  }
+
+  // ---------- Persistence ----------
+
+  private scheduleSave(immediate = false) {
+    if (!this.state.book) return;
+    if (this.saveTimer) clearTimeout(this.saveTimer);
+    const run = () => void this.savePosition();
+    if (immediate) run();
+    else this.saveTimer = setTimeout(run, 1200);
+  }
+
+  private async savePosition() {
+    const book = this.state.book;
+    if (!book || !this.content) return;
+    const prev = await storage.getPosition(book.id);
+    const block = this.content.chapters[this.state.chapter]?.blocks[this.state.block];
+    await storage.savePosition({
+      ...(prev ?? {}),
+      bookId: book.id,
+      chapter: this.state.chapter,
+      block: this.state.block,
+      sentence: this.state.sentence,
+      pdfPage: block?.page ?? prev?.pdfPage,
+      audioOffset: this.audio && this.state.engine === 'kokoro' ? this.audio.currentTime : 0,
+      updatedAt: Date.now(),
+    });
+    await storage.updateBook(book.id, { progress: this.bookProgress(), lastOpenedAt: Date.now(), lastMode: 'listen' });
+  }
+
+  private bookProgress() {
+    if (!this.content) return 0;
+    let before = 0;
+    let total = 0;
+    this.content.chapters.forEach((c, ci) =>
+      c.blocks.forEach((b, bi) => {
+        const n = b.sentences.length;
+        total += n;
+        if (ci < this.state.chapter || (ci === this.state.chapter && bi < this.state.block)) before += n;
+        else if (ci === this.state.chapter && bi === this.state.block) before += this.state.sentence;
+      }),
+    );
+    return total ? before / total : 0;
+  }
+
+  // ---------- Media Session (lock screen / headphones) ----------
+
+  private updateMediaSession() {
+    const ms = (navigator as Navigator & { mediaSession?: MediaSession }).mediaSession;
+    if (!ms || !this.state.book) return;
+    try {
+      ms.metadata = new MediaMetadata({
+        title: this.state.book.title,
+        artist: this.state.book.author,
+        album: 'PageFlow',
+        artwork: this.state.book.coverUrl ? [{ src: this.state.book.coverUrl, sizes: '360x540', type: 'image/jpeg' }] : [],
+      });
+      ms.setActionHandler('play', () => void this.play());
+      ms.setActionHandler('pause', () => this.pause());
+      ms.setActionHandler('previoustrack', () => this.prevParagraph());
+      ms.setActionHandler('nexttrack', () => this.nextParagraph());
+      ms.setActionHandler('seekbackward', () => this.skip(-10));
+      ms.setActionHandler('seekforward', () => this.skip(10));
+    } catch {
+      /* optional */
+    }
+  }
+  private setMediaPlaying(playing: boolean) {
+    const ms = (navigator as Navigator & { mediaSession?: MediaSession }).mediaSession;
+    if (ms) ms.playbackState = playing ? 'playing' : 'paused';
+  }
+}
+
+export const player = new PlayerService();
