@@ -5,7 +5,7 @@
    - **Tests** (`ci.yml`): type-check, build, worker-size check and every browser suite. Must pass.
    - **Real Kokoro** (`kokoro-real.yml`): downloads the real model and generates speech in WebKit (iPhone 13 profile) and Chrome. Read its result before merging any voice change.
    The live site is untouched.
-3. **Merge to `main`** only when Tests are green. The deploy workflow runs the tests again and then publishes.
+3. **Open a pull request** from the release branch to `main`. The owner reviews it and merges it on GitHub when Tests are green (Claude prepares and tests releases but doesn't merge them). The deploy workflow runs the tests again and then publishes.
 4. **Keep the branch.** It is the restore point for that version.
 
 ## Rolling back
