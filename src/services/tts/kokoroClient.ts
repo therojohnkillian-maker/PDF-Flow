@@ -90,6 +90,17 @@ class KokoroClient {
   private nextId = 1;
   private pending = new Map<number, { resolve: (a: GeneratedAudio) => void; reject: (e: Error) => void }>();
   private readyWaiters: { resolve: () => void; reject: (e: Error) => void }[] = [];
+  private watchdog: ReturnType<typeof setTimeout> | null = null;
+
+  /** Fail with a clear message if loading stalls, instead of showing "Connecting…" forever. */
+  private arm(ms: number, message: string) {
+    if (this.watchdog) clearTimeout(this.watchdog);
+    this.watchdog = setTimeout(() => this.state.status === 'loading' && this.fail(message), ms);
+  }
+  private disarm() {
+    if (this.watchdog) clearTimeout(this.watchdog);
+    this.watchdog = null;
+  }
 
   constructor() {
     // If a previous load never finished and the page didn't close normally, the browser killed the page
@@ -160,10 +171,12 @@ class KokoroClient {
     this.worker.onerror = (e) => this.fail(e.message || 'The voice engine stopped unexpectedly.');
     this.worker.postMessage({ type: 'init', device });
     this.set({ plan });
+    this.arm(20_000, "The voice engine didn't start in this browser. Reload the page and try again.");
     return waiter;
   }
 
   private fail(message: string) {
+    this.disarm();
     ls.del(MARK);
     this.set({ status: 'error', error: message });
     this.readyWaiters.splice(0).forEach((w) => w.reject(new Error(message)));
@@ -175,7 +188,12 @@ class KokoroClient {
 
   private onMessage(msg: { type: string; [k: string]: unknown }) {
     switch (msg.type) {
+      case 'alive':
+        this.arm(60_000, "Couldn't reach the voice model server (huggingface.co). Check your connection and try again.");
+        break;
       case 'progress':
+        // Downloading: a slow connection is fine, but a download that stops for 3 minutes is not (this also covers the runtime download and setup after it).
+        this.arm(180_000, 'The voice model download stopped. Check your connection and try again.');
         this.set({ loaded: msg.loaded as number, total: msg.total as number });
         break;
       case 'notice':
@@ -193,6 +211,7 @@ class KokoroClient {
             engine: 'kokoro' as const,
             grade: v.overallGrade,
           }));
+        this.disarm();
         ls.del(MARK);
         this.set({ status: 'ready', backend: msg.backend as 'webgpu' | 'wasm', voices, notice: undefined });
         this.readyWaiters.splice(0).forEach((w) => w.resolve());

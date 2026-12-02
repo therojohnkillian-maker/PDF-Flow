@@ -78,6 +78,18 @@ with sync_playwright() as p:
         ctx.route("**/hf.co/**", hf_router(log))
         return ctx, log
 
+    # 0. The REAL Kokoro worker starts and answers (no stand-in). Hugging Face is unreachable here,
+    #    so a working engine reports a download error quickly; a broken one would stall or time out.
+    rctx = b.new_context(service_workers="block", viewport={"width": 1280, "height": 860})
+    rp = rctx.new_page()
+    rp.goto(BASE + "#/settings")
+    rp.click("button:has-text('Load Kokoro voices')")
+    rp.wait_for_function("() => document.body.innerText.includes(\"Kokoro couldn't start\")", timeout=25000)
+    msg = rp.inner_text("main")
+    check("real Kokoro worker runs and answers within seconds", "Kokoro couldn't start" in msg)
+    check("real worker reports a network error, not a stall", "didn't start" not in msg and "Couldn't reach" not in msg, [l for l in msg.splitlines() if "couldn't start" in l][:1])
+    rctx.close()
+
     # 1. iPhone: Settings explains the mode and the right size; loading asks for the small model only.
     ctx, log = new_ctx()
     page = ctx.new_page()

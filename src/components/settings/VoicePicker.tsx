@@ -27,8 +27,10 @@ export function EngineStatus() {
       </div>
       {k.status === 'loading' && (
         <>
-          <ProgressBar value={k.total ? k.loaded / k.total : 0.02} label="Model download" />
-          <span className="text-xs text-muted">{k.total ? `${formatBytes(k.loaded)} of ${formatBytes(k.total)}` : 'Connecting…'}</span>
+          <ProgressBar value={k.total && k.loaded < k.total ? k.loaded / k.total : null} label="Model download" />
+          <span className="text-xs text-muted" data-kokoro-stage>
+            {!k.total ? 'Connecting…' : k.loaded < k.total ? `${formatBytes(k.loaded)} of ${formatBytes(k.total)}` : 'Downloaded. Setting up the voice engine (this can take a minute on a phone)…'}
+          </span>
         </>
       )}
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">

@@ -54,12 +54,13 @@ Uses a generated 400-page PDF and Chrome's CPU throttling so progress is visible
 | On a 390 px phone the Imports panel fits the screen and sits above the tab bar | ✅ |
 | No page errors | ✅ |
 
-## Kokoro on iPhone (`tests/e2e_kokoro_mobile.py`, 20 checks, all passing)
+## Kokoro on iPhone (`tests/e2e_kokoro_mobile.py`, 22 checks, all passing)
 
 Chrome with an iPhone 13 profile (iOS 26 Safari user agent, 390 px, touch) and WebGPU reported as available. The Kokoro worker is replaced by a stand-in that records how it was started and fails like a blocked download, because Hugging Face is unreachable from the build environment.
 
 | Check | Status |
 | --- | --- |
+| The **real** Kokoro worker starts and answers (here with a network error, as Hugging Face is blocked), rather than stalling | ✅ |
 | Settings explains that iPhone uses WebAssembly, shows "about 92 MB", hides the WebGPU option | ✅ |
 | Kokoro starts on WebAssembly (q8, 92 MB), even when WebGPU was saved as the backend | ✅ |
 | A failed load shows its error and leaves no crash marker; a normal reload is not a crash | ✅ |
