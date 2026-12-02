@@ -1,13 +1,63 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { VitePWA } from 'vite-plugin-pwa';
 
-// GitHub Pages serves the site from /<repo>/. The deploy workflow sets VITE_BASE to that path.
-// Locally, and for any other static host, a relative base works because routing uses the URL hash.
+// GitHub Pages serves the site from /<repo>/. A relative base works there and on any other static host,
+// because routing uses the URL hash.
 const base = process.env.VITE_BASE || './';
 
 export default defineConfig({
   base,
-  plugins: [react()],
+  plugins: [
+    react(),
+    VitePWA({
+      registerType: 'prompt',
+      injectRegister: false,
+      includeAssets: ['favicon.svg', 'icons/apple-touch-icon.png'],
+      manifest: {
+        id: './',
+        name: 'PageFlow',
+        short_name: 'PageFlow',
+        description: 'Read PDFs and EPUBs and listen to them with natural AI narration. Your books never leave your device.',
+        start_url: './',
+        scope: './',
+        display: 'standalone',
+        orientation: 'any',
+        background_color: '#F7F4EC',
+        theme_color: '#183C32',
+        categories: ['books', 'education', 'productivity'],
+        icons: [
+          { src: 'icons/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { src: 'icons/maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+          { src: 'favicon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
+        ],
+      },
+      workbox: {
+        // The whole app shell, both workers and the fonts are precached so the app opens with no connection.
+        globPatterns: ['**/*.{js,mjs,css,html,svg,png,woff2}'],
+        // The bundled ONNX .wasm is not used at runtime (Transformers.js loads the runtime from its CDN,
+        // cached below), so it is left out of the precache to save 21 MB.
+        globIgnores: ['**/*.wasm'],
+        maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
+        navigateFallback: 'index.html',
+        cleanupOutdatedCaches: true,
+        runtimeCaching: [
+          {
+            // ONNX Runtime files for Kokoro, fetched once from jsDelivr on first use of the AI voice.
+            urlPattern: ({ url }) => url.hostname === 'cdn.jsdelivr.net',
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'onnx-runtime',
+              expiration: { maxEntries: 16 },
+              cacheableResponse: { statuses: [0, 200] },
+            },
+          },
+        ],
+        // Model weights and voices are cached by Transformers.js and kokoro-js themselves.
+      },
+    }),
+  ],
   worker: { format: 'es' },
   build: {
     target: 'es2022',

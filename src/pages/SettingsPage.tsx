@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Trash2 } from 'lucide-react';
+import { Download, Trash2 } from 'lucide-react';
 import { useSettings } from '../hooks/useSettings';
 import { useKokoro, useLibrary } from '../hooks/useStores';
 import { TypographyControls } from '../components/reader/TypographyPanel';
@@ -12,6 +12,7 @@ import { player } from '../services/player/PlayerService';
 import { formatBytes } from '../utils/format';
 import { useToast } from '../components/common/Toast';
 import type { BookMeta } from '../types';
+import { isIOS, promptInstall, usePwa } from '../services/pwa/pwa';
 
 function Panel({ id, title, note, children }: { id: string; title: string; note?: string; children: ReactNode }) {
   return (
@@ -73,6 +74,8 @@ export default function SettingsPage() {
         </label>
       </Panel>
 
+      <OfflinePanel modelBytes={modelBytes} />
+
       <Panel id="s-store" title="Storage" note="Books and the voice model are stored separately">
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="rounded-xl border border-line bg-bg p-4">
@@ -113,7 +116,7 @@ export default function SettingsPage() {
             Clear application data
           </button>
         </div>
-        <p className="text-xs leading-relaxed text-muted">Clearing application data removes books, bookmarks, highlights, positions and preferences. It does not remove the voice model. Nothing is ever uploaded: your books stay in this browser.</p>
+        <p className="text-xs leading-relaxed text-muted">Clearing application data removes books, bookmarks, highlights, positions and preferences. It does not remove the voice model or the offline copy of the app. Nothing is ever uploaded: your books stay in this browser.</p>
       </Panel>
 
       <ConfirmDialog
@@ -146,5 +149,57 @@ export default function SettingsPage() {
         {confirm === 'all' ? 'Every book, bookmark, highlight and preference on this device will be removed. This cannot be undone.' : confirm === 'model' ? 'The Kokoro model files will be deleted from the browser cache.' : 'The book, its bookmarks, highlights and position will be removed from this device.'}
       </ConfirmDialog>
     </div>
+  );
+}
+
+function OfflinePanel({ modelBytes }: { modelBytes: number }) {
+  const pwa = usePwa();
+  const toast = useToast();
+  const ios = isIOS();
+  const appStatus = !pwa.supported
+    ? 'This browser can\'t store the app for offline use.'
+    : pwa.offlineReady
+      ? 'Ready. PageFlow opens without a connection.'
+      : 'Preparing. Keep this page open for a moment while the app saves itself.';
+  return (
+    <Panel id="s-offline" title="Offline use" note={pwa.online ? 'You are online' : 'You are offline'}>
+      <ul className="flex flex-col gap-3 text-[13px]">
+        <OfflineRow ok={pwa.offlineReady} label="App" detail={appStatus} />
+        <OfflineRow ok label="Your books, notes and progress" detail="Always stored on this device." />
+        <OfflineRow
+          ok={modelBytes > 0}
+          label="Kokoro AI voice"
+          detail={modelBytes > 0 ? 'Downloaded. Narration works offline.' : 'Not downloaded yet. Play something with Kokoro once while online to save it for offline use.'}
+        />
+        <OfflineRow ok={null} label="Browser voices" detail="Depends on your device. Some browser voices need a connection." />
+      </ul>
+      {!pwa.installed && (pwa.canInstall || ios) && (
+        <div className="flex flex-col gap-2 rounded-xl border border-line bg-bg p-4 text-[13px] sm:flex-row sm:items-center sm:justify-between">
+          <span className="leading-relaxed text-muted">
+            {pwa.canInstall ? 'Install PageFlow to open it from your home screen or dock like an app.' : 'To install on iPhone or iPad, tap Share in Safari, then Add to Home Screen.'}
+          </span>
+          {pwa.canInstall && (
+            <button className="btn-primary shrink-0" onClick={() => promptInstall().then((ok) => ok && toast('PageFlow installed.', 'success'))}>
+              <Download size={15} /> Install app
+            </button>
+          )}
+        </div>
+      )}
+    </Panel>
+  );
+}
+
+function OfflineRow({ ok, label, detail }: { ok: boolean | null; label: string; detail: string }) {
+  return (
+    <li className="flex items-start gap-3">
+      <span
+        aria-hidden
+        className={`mt-1 h-2.5 w-2.5 shrink-0 rounded-full ${ok === null ? 'bg-line' : ok ? 'bg-primary' : 'border border-muted'}`}
+      />
+      <span className="flex flex-col gap-0.5">
+        <span className="font-medium">{label}</span>
+        <span className="leading-relaxed text-muted">{detail}</span>
+      </span>
+    </li>
   );
 }

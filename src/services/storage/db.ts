@@ -174,28 +174,33 @@ export const storage = {
   },
 };
 
-/** Size of TTS model files cached by Transformers.js (Cache Storage), kept separate from documents. */
+/** Cache Storage buckets that hold voice-model files: the model, the voices and the ONNX runtime. */
+export const MODEL_CACHES = ['transformers-cache', 'kokoro-voices', 'onnx-runtime'] as const;
+
+/** Size of the cached TTS model files (Cache Storage), kept separate from documents. */
 export async function modelCacheBytes(): Promise<number> {
   if (typeof caches === 'undefined') return 0;
-  try {
-    const cache = await caches.open('transformers-cache');
-    const keys = await cache.keys();
-    let total = 0;
-    for (const req of keys) {
-      const res = await cache.match(req);
-      const len = res?.headers.get('content-length');
-      if (len) total += Number(len);
-      else if (res) total += (await res.clone().blob()).size;
+  let total = 0;
+  for (const name of MODEL_CACHES) {
+    try {
+      if (!(await caches.has(name))) continue;
+      const cache = await caches.open(name);
+      for (const req of await cache.keys()) {
+        const res = await cache.match(req);
+        const len = res?.headers.get('content-length');
+        if (len) total += Number(len);
+        else if (res) total += (await res.clone().blob()).size;
+      }
+    } catch {
+      /* ignore an unreadable cache */
     }
-    return total;
-  } catch {
-    return 0;
   }
+  return total;
 }
 
 export async function clearModelCache(): Promise<void> {
   if (typeof caches === 'undefined') return;
-  await caches.delete('transformers-cache');
+  await Promise.all(MODEL_CACHES.map((name) => caches.delete(name)));
 }
 
 export async function requestPersistentStorage() {

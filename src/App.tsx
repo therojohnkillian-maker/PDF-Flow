@@ -3,6 +3,7 @@ import { HashRouter, Route, Routes } from 'react-router-dom';
 import { AppShell } from './components/navigation/AppShell';
 import { SettingsProvider } from './hooks/useSettings';
 import { ToastProvider } from './components/common/Toast';
+import { PwaBanner } from './components/common/PwaBanner';
 import { HomePage } from './pages/HomePage';
 import { LibraryPage } from './pages/LibraryPage';
 import { RecentPage } from './pages/RecentPage';
@@ -30,6 +31,7 @@ export default function App() {
   return (
     <SettingsProvider>
       <ToastProvider>
+        <PwaBanner />
         {/* Hash routing keeps deep links and refreshes working on GitHub Pages without a server. */}
         <HashRouter>
           <AppShell>

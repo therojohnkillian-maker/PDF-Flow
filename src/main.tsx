@@ -12,6 +12,9 @@ import '@fontsource/lora/400-italic.css';
 import '@fontsource/lora/600.css';
 import './styles/index.css';
 import App from './App';
+import { startPwa } from './services/pwa/pwa';
+
+void startPwa();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

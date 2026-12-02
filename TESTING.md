@@ -37,6 +37,23 @@ Status legend: ✅ verified by the automated browser test (`tests/e2e.py`, headl
 
 Also covered by the browser test: search with highlighted matches and navigation, sentence highlights that persist, switching between Reading and Original PDF, sleep timer, scanned-PDF detection, and no console errors.
 
+## Offline use (`tests/e2e_offline.py`, 17 checks, all passing)
+
+Served from a `/PDF-Flow/` subpath, as on GitHub Pages, with the browser's network switched off after the first visit.
+
+| Check | Status |
+| --- | --- |
+| Manifest is linked, standalone, with 192 px and 512 px icons | ✅ |
+| Service worker registers with the repository path as its scope | ✅ |
+| App files precached; "ready to use offline" notice shown | ✅ |
+| Offline reload opens the library; a new tab opens a deep link offline | ✅ |
+| Offline notice appears, then fades so it never covers controls | ✅ |
+| PDF Reading mode and Original PDF pages work offline | ✅ |
+| Narration (browser voice) works offline | ✅ |
+| EPUB opens and a summary is generated offline | ✅ |
+| Settings → Offline use shows the right status | ✅ |
+| No page errors | ✅ |
+
 ## Manual checks worth doing on a real device
 
 - [ ] Press **Listen** in Chrome or Edge with WebGPU: the model downloads with a progress bar, then speech starts. Settings shows "Backend WebGPU".
@@ -45,3 +62,5 @@ Also covered by the browser test: search with highlighted matches and navigation
 - [ ] Change speed during Kokoro playback: the voice speeds up immediately without changing pitch.
 - [ ] Import a large PDF (300+ pages): the progress bar advances and the interface stays responsive.
 - [ ] Turn the network off after the model has been downloaded once: narration still works.
+- [ ] Install the app (Chrome/Edge install button, or Safari → Share → Add to Home Screen), switch on airplane mode and open it from the home screen.
+- [ ] Push a change and reopen the app: the "new version is ready" notice appears, and Reload shows the change.
