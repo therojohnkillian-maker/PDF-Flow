@@ -82,7 +82,7 @@ Requirements: Node.js 20 or newer.
 ```bash
 npm install --ignore-scripts   # skips onnxruntime-node's native download, which the web app doesn't use
 npm run dev                    # http://localhost:5173
-npm run build                  # type-check and production build into dist/
+npm run build                  # type-check, build into dist/, check worker bundle sizes
 npm run preview                # serve the production build
 ```
 
