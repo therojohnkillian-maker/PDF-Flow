@@ -1,6 +1,9 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
+import { readFileSync } from 'node:fs';
+
+const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string };
 
 // GitHub Pages serves the site from /<repo>/. A relative base works there and on any other static host,
 // because routing uses the URL hash.
@@ -8,6 +11,8 @@ const base = process.env.VITE_BASE || './';
 
 export default defineConfig({
   base,
+  // APP_VERSION overrides the version (used by tests to build a 'newer' copy).
+  define: { __APP_VERSION__: JSON.stringify(process.env.APP_VERSION || pkg.version) },
   plugins: [
     react(),
     VitePWA({

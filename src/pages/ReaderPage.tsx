@@ -70,7 +70,7 @@ function SidePanel({ title, onClose, children, side }: { title: string; onClose:
             <X size={16} />
           </button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto scrollbar-thin">{children}</div>
+        <div className="relative min-h-0 flex-1 overflow-y-auto overscroll-y-contain scrollbar-thin">{children}</div>
       </aside>
     </>
   );
@@ -624,7 +624,7 @@ export default function ReaderPage() {
               <LoadingPanel compact label="Loading the original PDF" value={0.05} ceiling={0.3} />
             )
           ) : (
-            <div ref={scrollRef} onScroll={readTopSentence} className="h-full overflow-y-auto scrollbar-thin" tabIndex={-1}>
+            <div ref={scrollRef} onScroll={readTopSentence} className="relative h-full overflow-y-auto overscroll-y-contain scrollbar-thin" tabIndex={-1}>
               <div className="py-10 sm:py-14" style={{ paddingLeft: Math.min(settings.margins, 24) + 'px', paddingRight: Math.min(settings.margins, 24) + 'px' }}>
                 <div className="mx-auto rounded-md border border-line bg-surface shadow-[0_22px_40px_-30px_rgb(24_60_50/0.35)]" style={{ maxWidth: `calc(${settings.contentWidth}ch + ${settings.margins * 2}px)`, padding: `clamp(28px, 6vw, 56px) clamp(18px, 5vw, ${settings.margins}px)`, fontSize: settings.fontSize }}>
                   <div className="mx-auto mb-2 font-sans text-[12px] font-semibold uppercase tracking-[0.18em] text-muted" style={{ maxWidth: `${settings.contentWidth}ch` }}>

@@ -1,0 +1,41 @@
+# Changelog
+
+Each version lives on its own branch, `release/vX.Y.Z`. Restore any version by deploying its branch (see RELEASING.md).
+
+## 1.3.4 (`release/v1.3.4`)
+- iPhone: pulling up at the bottom no longer leaves the app stuck with a blank strip under the tab bar. The hidden file input sat outside the scroll area, so the page itself could scroll 89 points on Home; the page is now locked and only the app's panes scroll.
+- Faster updates on iPhone: the app checks for a new version whenever it comes back to the foreground (and every 30 minutes). If nothing is in progress it switches to the new version at once; while reading or listening it offers Reload instead.
+- Settings → About shows the version, the last update check and a "Check for updates" button. A message confirms each update.
+- Release machinery from 1.4.0 (tests on every release branch, deploy gated on tests) and a new iPhone 14 test suite.
+
+## 1.4.0 (`release/v1.4.0`, not released)
+- Finding: the real model works in WebKit (Safari's engine) but WebAssembly runs at about 0.3–0.6× real time on every model format, single- or multi-threaded (benchmark on GitHub Actions). The iPhone wasn't hanging; it was slow.
+- Voices are listed as soon as the model loads; the speed test runs in the background ("measuring… 12 s").
+- Each step shows a live seconds counter ("Step: Running the model · 41 s").
+- On devices slower than real time, Settings says so and offers a one-tap switch to browser voices; on iPhone it explains how to add Premium/Enhanced voices.
+- Browser voices: Premium and Enhanced voices are labelled and listed first.
+- Real-model test on GitHub Actions in Chrome and WebKit (Safari's engine) with an iPhone 13 profile.
+- Every release branch and pull request runs the full browser test suite; the live site deploys only from `main` after the suite passes.
+
+## 1.3.3 (`release/v1.3.3`)
+- iPhone voice previews: audio unlocked during the tap, clip reuse, cancelling stale previews, seconds counter, visible errors.
+- Warm-up generation after loading and a measured "Speed on this device".
+- Known issue: on an iPhone 13 the warm-up never finished (see 1.4.0).
+
+## 1.3.2 (`release/v1.3.2`)
+- Restored the Kokoro worker emptied by 1.3.1. Load watchdog. Build fails if a worker bundle is missing or tiny.
+
+## 1.3.1 (not kept)
+- iPhone uses the 92 MB WebAssembly model and a crash guard. **Broken:** shipped an empty Kokoro worker.
+
+## 1.3.0 (`release/v1.3.0`)
+- Progress for importing and opening documents; top loading bar.
+
+## 1.2.0 (`release/v1.2.0`)
+- Offline installable app (service worker and manifest).
+
+## 1.1.0 (`release/v1.1.0`)
+- Colour highlights, notes, summaries, live voice switching.
+
+## 1.0.0 (`release/v1.0.0`)
+- PDF and EPUB reader, Reading mode, Kokoro narration with Web Speech fallback, library, bookmarks, GitHub Pages deployment.
