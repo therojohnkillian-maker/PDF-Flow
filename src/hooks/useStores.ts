@@ -2,7 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { player } from '../services/player/PlayerService';
 import { kokoro } from '../services/tts/kokoroClient';
 import { onLibraryChange, storage } from '../services/storage/db';
-import type { BookMeta, Bookmark } from '../types';
+import type { BookMeta, Bookmark, Highlight, Note } from '../types';
 
 export function usePlayer() {
   return useSyncExternalStore(player.subscribe, player.getState);
@@ -56,4 +56,34 @@ export function useMediaQuery(query: string) {
     return () => mq.removeEventListener('change', on);
   }, [query]);
   return match;
+}
+
+export function useNotes(bookId?: string) {
+  const [items, setItems] = useState<Note[]>([]);
+  useEffect(() => {
+    let alive = true;
+    const load = () => storage.listNotes(bookId).then((n) => alive && setItems(n));
+    load();
+    const off = onLibraryChange(load);
+    return () => {
+      alive = false;
+      off();
+    };
+  }, [bookId]);
+  return items;
+}
+
+export function useHighlights(bookId?: string) {
+  const [items, setItems] = useState<Highlight[]>([]);
+  useEffect(() => {
+    let alive = true;
+    const load = () => storage.listHighlights(bookId).then((h) => alive && setItems(h));
+    load();
+    const off = onLibraryChange(load);
+    return () => {
+      alive = false;
+      off();
+    };
+  }, [bookId]);
+  return items;
 }

@@ -103,7 +103,13 @@ class PlayerService {
     if ((voiceChanged || engineChanged) && this.state.book) {
       this.clearCache();
       if (engineChanged) this.set({ engine: undefined });
-      if (this.state.status === 'playing' || this.state.status === 'preparing') this.restartCurrent();
+      if (this.state.status === 'playing' || this.state.status === 'preparing') {
+        // Re-speak the current sentence in the new voice, keeping the listener's place.
+        this.restartCurrent();
+      } else {
+        // Paused: drop the old voice's audio so Play starts in the new voice.
+        this.stopAudio();
+      }
     }
   }
 

@@ -9,6 +9,9 @@ import { Popover } from './Popover';
 import { SpeedControl } from './SpeedControl';
 import { Scrubber } from './Scrubber';
 import { SleepTimerControl } from './SleepTimer';
+import { VoiceSwitcher } from './VoiceSwitcher';
+
+export const playerHref = (bookId: string) => (bookId.startsWith('summary:') ? `/summary/${bookId.slice(8)}` : `/listen/${bookId}`);
 
 export function statusLine(p: ReturnType<typeof usePlayer>, k: ReturnType<typeof useKokoro>) {
   if (p.status === 'error') return p.error ?? 'Narration stopped';
@@ -45,13 +48,14 @@ export function MiniPlayer() {
     <div className="border-t border-line bg-surface/95 backdrop-blur" role="region" aria-label="Audio player">
       {/* Phone layout */}
       <div className="flex items-center gap-3 px-3 py-2.5 md:hidden">
-        <Link to={`/listen/${p.book.id}`} className="flex min-w-0 flex-1 items-center gap-3" aria-label="Open full player">
+        <Link to={playerHref(p.book.id)} className="flex min-w-0 flex-1 items-center gap-3" aria-label="Open full player">
           <Cover book={p.book} size="xs" className="w-8" />
           <div className="min-w-0">
             <b className="block truncate text-[12.5px] font-semibold">{p.chapterTitle || p.book.title}</b>
             <span className={`block truncate text-[11px] ${p.status === 'error' ? 'text-danger' : 'text-muted'}`}>{line}</span>
           </div>
         </Link>
+        <VoiceSwitcher variant="icon" />
         <button className="btn-icon" aria-label="Back 10 seconds" onClick={() => player.skip(-10)}>
           <Undo2 size={18} />
         </button>
@@ -89,6 +93,7 @@ export function MiniPlayer() {
           <Scrubber className="w-full max-w-[460px]" />
         </div>
         <div className="flex items-center justify-end gap-2">
+          <VoiceSwitcher />
           <Popover
             label="Speed and sleep timer"
             trigger={() => (
@@ -106,7 +111,7 @@ export function MiniPlayer() {
               <input id="vol" type="range" className="range" min={0} max={1} step={0.05} value={settings.volume} onChange={(e) => update({ volume: Number(e.target.value) })} />
             </label>
           </Popover>
-          <Link to={`/listen/${p.book.id}`} className="btn-icon" aria-label="Open full player">
+          <Link to={playerHref(p.book.id)} className="btn-icon" aria-label="Open full player">
             <ChevronUp size={18} />
           </Link>
           <button className="btn-icon" aria-label="Close player" onClick={() => player.close()}>

@@ -68,11 +68,53 @@ export interface Bookmark extends Loc {
   createdAt: number;
 }
 
+export const HIGHLIGHT_COLORS = ['yellow', 'green', 'blue', 'pink', 'purple'] as const;
+export type HighlightColor = (typeof HIGHLIGHT_COLORS)[number];
+
 export interface Highlight extends Loc {
   id: string;
   bookId: string;
   excerpt: string;
+  /** Missing on highlights saved before colours existed; treat as yellow. */
+  color?: HighlightColor;
   createdAt: number;
+}
+
+/** A note attached to a passage (one or more consecutive sentences). */
+export interface Note extends Loc {
+  id: string;
+  bookId: string;
+  /** Sentence keys ("c:b:s") the note covers, in reading order. */
+  keys: string[];
+  quote: string;
+  text: string;
+  color: HighlightColor;
+  chapterTitle: string;
+  pdfPage?: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface SummaryPoint extends Loc {
+  text: string;
+}
+
+export interface ChapterSummary {
+  chapter: number;
+  title: string;
+  sentences: SummaryPoint[];
+  keyTerms: string[];
+  wordCount: number;
+}
+
+export interface BookSummary {
+  bookId: string;
+  version: number;
+  createdAt: number;
+  wordCount: number;
+  keyTopics: { term: string; count: number }[];
+  keyPoints: SummaryPoint[];
+  chapters: ChapterSummary[];
 }
 
 export type ReadingTheme = 'light' | 'sepia' | 'dark';

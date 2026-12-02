@@ -2,6 +2,7 @@ import sys, zipfile
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas
 out = sys.argv[1]
+import os; os.makedirs(out, exist_ok=True)
 para = ("By the third week of February the orchard had gone quiet in the way it did before spring. "
         "Iris walked the rows with a flask of tea and a notebook she had stopped trying to keep neat. "
         "Her father never cut a branch without first standing back from the tree for a full minute. "

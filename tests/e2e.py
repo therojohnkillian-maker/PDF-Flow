@@ -93,9 +93,9 @@ with sync_playwright() as p:
     page.evaluate("""() => { const el = document.querySelector('article.reading [data-k="0:1:1"]') || document.querySelectorAll('article.reading [data-k]')[3];
       const r = document.createRange(); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); document.dispatchEvent(new Event('selectionchange')); }""")
     page.wait_for_selector("[role=toolbar][aria-label='Selection actions']")
-    page.click("[aria-label='Selection actions'] button:has-text('Highlight')")
+    page.click("[aria-label='Selection actions'] button[aria-label='Highlight: Yellow']")
     time.sleep(0.3)
-    check("highlight applied", page.locator("article.reading .s.hl").count() >= 1)
+    check("highlight applied", page.locator("article.reading .s.hl-yellow").count() >= 1)
 
     # Original PDF mode
     page.click("button[role=radio]:has-text('Original PDF')")
@@ -154,7 +154,7 @@ with sync_playwright() as p:
     page.goto(BASE + "#/"); page.reload(); page.wait_for_selector("text=Continue reading")
     check("library persists after refresh", page.locator("h4").count() >= 3)
     page.screenshot(path=SHOTS+"08-home-after.png")
-    page.goto(BASE + "#/bookmarks"); page.wait_for_selector("h1:has-text('Bookmarks')"); time.sleep(0.5)
+    page.goto(BASE + "#/bookmarks"); page.wait_for_selector("main h1:has-text('Bookmarks')"); time.sleep(0.5)
     check("bookmark persists", page.locator("text=1 bookmark").count() == 1)
     page.goto(BASE + "#/settings"); page.wait_for_selector("text=Storage"); time.sleep(0.5)
     check("settings persisted (speed 2)", page.locator("#speed-slider").input_value() == "2")
@@ -164,7 +164,7 @@ with sync_playwright() as p:
     page.goto(BASE + "#/library"); page.click("a[aria-label='Read The Quiet Orchard']")
     page.wait_for_selector("article.reading [data-k]")
     time.sleep(0.6)
-    check("highlight persists", page.locator("article.reading .s.hl").count() >= 1)
+    check("highlight persists", page.locator("article.reading .s.hl-yellow").count() >= 1)
 
     # EPUB
     page.goto(BASE + "#/library"); page.click("a[aria-label='Read Notes on Tidal Cities']")

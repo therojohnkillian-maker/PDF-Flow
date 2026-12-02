@@ -1,5 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import type { BookContent, BookMeta, Bookmark, Highlight, Position, Settings } from '../../types';
+import type { BookContent, BookMeta, Bookmark, BookSummary, Highlight, Note, Position, Settings } from '../../types';
 
 interface PageFlowDB extends DBSchema {
   books: { key: string; value: BookMeta };
@@ -8,6 +8,8 @@ interface PageFlowDB extends DBSchema {
   positions: { key: string; value: Position };
   bookmarks: { key: string; value: Bookmark; indexes: { byBook: string } };
   highlights: { key: string; value: Highlight; indexes: { byBook: string } };
+  notes: { key: string; value: Note; indexes: { byBook: string } };
+  summaries: { key: string; value: BookSummary };
   kv: { key: string; value: unknown };
 }
 
@@ -15,15 +17,21 @@ let dbPromise: Promise<IDBPDatabase<PageFlowDB>> | null = null;
 
 function db() {
   if (!dbPromise) {
-    dbPromise = openDB<PageFlowDB>('pageflow', 1, {
-      upgrade(d) {
-        d.createObjectStore('books', { keyPath: 'id' });
-        d.createObjectStore('files', { keyPath: 'id' });
-        d.createObjectStore('content', { keyPath: 'id' });
-        d.createObjectStore('positions', { keyPath: 'bookId' });
-        d.createObjectStore('bookmarks', { keyPath: 'id' }).createIndex('byBook', 'bookId');
-        d.createObjectStore('highlights', { keyPath: 'id' }).createIndex('byBook', 'bookId');
-        d.createObjectStore('kv');
+    dbPromise = openDB<PageFlowDB>('pageflow', 2, {
+      upgrade(d, oldVersion) {
+        if (oldVersion < 1) {
+          d.createObjectStore('books', { keyPath: 'id' });
+          d.createObjectStore('files', { keyPath: 'id' });
+          d.createObjectStore('content', { keyPath: 'id' });
+          d.createObjectStore('positions', { keyPath: 'bookId' });
+          d.createObjectStore('bookmarks', { keyPath: 'id' }).createIndex('byBook', 'bookId');
+          d.createObjectStore('highlights', { keyPath: 'id' }).createIndex('byBook', 'bookId');
+          d.createObjectStore('kv');
+        }
+        if (oldVersion < 2) {
+          d.createObjectStore('notes', { keyPath: 'id' }).createIndex('byBook', 'bookId');
+          d.createObjectStore('summaries', { keyPath: 'bookId' });
+        }
       },
     });
   }
@@ -71,14 +79,18 @@ export const storage = {
     const d = await db();
     const bms = await d.getAllKeysFromIndex('bookmarks', 'byBook', id);
     const hls = await d.getAllKeysFromIndex('highlights', 'byBook', id);
-    const tx = d.transaction(['books', 'files', 'content', 'positions', 'bookmarks', 'highlights'], 'readwrite');
+    const nts = await d.getAllKeysFromIndex('notes', 'byBook', id);
+    const tx = d.transaction(['books', 'files', 'content', 'positions', 'bookmarks', 'highlights', 'notes', 'summaries'], 'readwrite');
     await Promise.all([
       tx.objectStore('books').delete(id),
       tx.objectStore('files').delete(id),
       tx.objectStore('content').delete(id),
       tx.objectStore('positions').delete(id),
+      tx.objectStore('positions').delete(`summary:${id}`),
       ...bms.map((k) => tx.objectStore('bookmarks').delete(k)),
       ...hls.map((k) => tx.objectStore('highlights').delete(k)),
+      ...nts.map((k) => tx.objectStore('notes').delete(k)),
+      tx.objectStore('summaries').delete(id),
       tx.done,
     ]);
     emit();
@@ -102,18 +114,40 @@ export const storage = {
     await (await db()).delete('bookmarks', id);
     emit();
   },
-  async listHighlights(bookId: string): Promise<Highlight[]> {
-    return (await db()).getAllFromIndex('highlights', 'byBook', bookId);
+  async listHighlights(bookId?: string): Promise<Highlight[]> {
+    const d = await db();
+    return bookId ? d.getAllFromIndex('highlights', 'byBook', bookId) : d.getAll('highlights');
   },
   async putHighlights(items: Highlight[]) {
     const d = await db();
     const tx = d.transaction('highlights', 'readwrite');
     await Promise.all([...items.map((h) => tx.store.put(h)), tx.done]);
+    emit();
   },
   async deleteHighlights(ids: string[]) {
     const d = await db();
     const tx = d.transaction('highlights', 'readwrite');
     await Promise.all([...ids.map((id) => tx.store.delete(id)), tx.done]);
+    emit();
+  },
+  async listNotes(bookId?: string): Promise<Note[]> {
+    const d = await db();
+    const all = bookId ? await d.getAllFromIndex('notes', 'byBook', bookId) : await d.getAll('notes');
+    return all.sort((a, b) => b.updatedAt - a.updatedAt);
+  },
+  async putNote(n: Note) {
+    await (await db()).put('notes', n);
+    emit();
+  },
+  async deleteNote(id: string) {
+    await (await db()).delete('notes', id);
+    emit();
+  },
+  async getSummary(bookId: string) {
+    return (await db()).get('summaries', bookId);
+  },
+  async putSummary(s: BookSummary) {
+    await (await db()).put('summaries', s);
   },
   async getSettings(): Promise<Partial<Settings> | undefined> {
     return (await (await db()).get('kv', 'settings')) as Partial<Settings> | undefined;
@@ -133,7 +167,7 @@ export const storage = {
   },
   async clearAll() {
     const d = await db();
-    const stores = ['books', 'files', 'content', 'positions', 'bookmarks', 'highlights', 'kv'] as const;
+    const stores = ['books', 'files', 'content', 'positions', 'bookmarks', 'highlights', 'notes', 'summaries', 'kv'] as const;
     const tx = d.transaction([...stores], "readwrite");
     await Promise.all([...stores.map((s) => tx.objectStore(s).clear()), tx.done]);
     emit();

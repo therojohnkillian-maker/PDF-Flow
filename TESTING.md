@@ -24,6 +24,17 @@ Status legend: ✅ verified by the automated browser test (`tests/e2e.py`, headl
 | 18 | The production build succeeds | ✅ | `npm run build` (tsc + Vite) passes |
 | 19 | GitHub Pages deployment works | ⬜ | Workflow committed and an initial build pushed to `gh-pages`. Confirm the site URL loads after GitHub finishes publishing |
 
+## Added features (`tests/e2e_features.py`, 39 checks, all passing)
+
+| Feature | Status | What was checked |
+| --- | --- | --- |
+| Colour highlights | ✅ | Five swatches in the selection toolbar; apply green, re-colour to blue, pink and purple, remove; the current colour is shown as selected; colours persist after refresh |
+| Notes | ✅ | Note from a selection (quote shown, colour chosen), pin and underline in text, edit through the pin, reader Notes panel, note at current position, persistence after refresh |
+| Notes section | ✅ | Sits before Bookmarks; lists notes from all books; Highlights tab merges passages; colour filter; search; opens the book at the passage |
+| Summaries | ✅ | Summaries section; summary page with key topics, key points and one card per chapter; cached after first generation; key point opens the book; topic opens in-book search; Listen to summary narrates with highlighting |
+| Voice switching | ✅ | Voice picker in the mini-player and full player; picking a voice re-speaks the current sentence in that voice without losing position; the button shows the new voice |
+| Mobile | ✅ | Tab bar with Notes and a More sheet (Recent, Summaries, Settings) that clears the tab bar; summary page has no overflow; selection toolbar fits a 390 px screen; reader More menu |
+
 Also covered by the browser test: search with highlighted matches and navigation, sentence highlights that persist, switching between Reading and Original PDF, sleep timer, scanned-PDF detection, and no console errors.
 
 ## Manual checks worth doing on a real device

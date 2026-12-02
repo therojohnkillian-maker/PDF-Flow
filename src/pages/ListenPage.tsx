@@ -14,6 +14,7 @@ import { SleepTimerControl, useSleepRemaining } from '../components/audio/SleepT
 import { EngineStatus } from '../components/settings/VoicePicker';
 import { Popover } from '../components/audio/Popover';
 import { Spinner } from '../components/audio/icons';
+import { VoiceSwitcher } from '../components/audio/VoiceSwitcher';
 import { formatClock } from '../utils/format';
 
 export default function ListenPage() {
@@ -37,6 +38,7 @@ export default function ListenPage() {
       setMeta(m);
       setContent(c);
       if (player.getState().book?.id !== id) {
+        // A summary may be playing; opening a book's player switches back to the book.
         await player.load(m, c, pos ?? { chapter: 0, block: 0, sentence: 0 }, { offset: pos?.audioOffset });
       }
       storage.updateBook(id, { lastOpenedAt: Date.now(), lastMode: 'listen' });
@@ -131,6 +133,7 @@ export default function ListenPage() {
         </div>
 
         <div className="mt-6 flex w-full max-w-[440px] flex-wrap items-center justify-center gap-2">
+          <VoiceSwitcher variant="button" align="left" />
           <Popover
             label="Sleep timer"
             align="left"

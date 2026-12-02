@@ -1,12 +1,15 @@
-import { ArrowLeft, Bookmark as BookmarkIcon, BookmarkCheck, ChevronLeft, ChevronRight, Headphones, List, Search, Type, X, ScanText, FileText } from 'lucide-react';
+import { ArrowLeft, Bookmark as BookmarkIcon, BookmarkCheck, ChevronLeft, ChevronRight, Headphones, List, Search, Type, X, ScanText, FileText, StickyNote, MoreHorizontal, Sparkles, Bookmark as BookmarksIcon } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import type { BookContent, BookMeta, Bookmark, Loc } from '../types';
+import type { BookContent, BookMeta, Bookmark, HighlightColor, Loc, Note } from '../types';
 import { storage } from '../services/storage/db';
 import { player } from '../services/player/PlayerService';
 import { useSettings } from '../hooks/useSettings';
-import { useBookmarks, useMediaQuery, usePlayer } from '../hooks/useStores';
-import { ReadingView } from '../components/reader/ReadingView';
+import { useBookmarks, useMediaQuery, useNotes, usePlayer } from '../hooks/useStores';
+import { ReadingView, type NoteMarks } from '../components/reader/ReadingView';
+import { NotesPanel } from '../components/reader/NotesPanel';
+import { NoteEditor, type NoteDraft } from '../components/reader/NoteEditor';
+import { Popover } from '../components/audio/Popover';
 import { TocPanel } from '../components/reader/TocPanel';
 import { TypographyControls } from '../components/reader/TypographyPanel';
 import { SearchPanel, type SearchHit } from '../components/reader/SearchPanel';
@@ -16,10 +19,27 @@ import { Spinner } from '../components/audio/icons';
 import { locKey, uid } from '../utils/format';
 import { useToast } from '../components/common/Toast';
 
-type Panel = null | 'toc' | 'type' | 'search' | 'marks';
+type Panel = null | 'toc' | 'type' | 'search' | 'marks' | 'notes';
 type ViewMode = 'reading' | 'original';
 interface GotoState {
   goto?: Loc & { pdfPage?: number };
+  search?: string;
+}
+interface Hl {
+  id: string;
+  color: HighlightColor;
+}
+interface EditorState {
+  draft: NoteDraft;
+  keys: string[];
+}
+const LAST_COLOR_KEY = 'pageflow:lastColor';
+function readLastColor(): HighlightColor {
+  try {
+    return (localStorage.getItem(LAST_COLOR_KEY) as HighlightColor) || 'yellow';
+  } catch {
+    return 'yellow';
+  }
 }
 
 function progressOf(content: BookContent, loc: Loc) {
@@ -74,8 +94,12 @@ export default function ReaderPage() {
   const [pdfGoTo, setPdfGoTo] = useState<{ page: number; n: number }>();
   const [panel, setPanel] = useState<Panel>(null);
   const [query, setQuery] = useState('');
-  const [highlights, setHighlights] = useState<Map<string, string>>(new Map());
+  const [highlights, setHighlights] = useState<Map<string, Hl>>(new Map());
   const bookmarks = useBookmarks(id);
+  const notes = useNotes(id);
+  const [editor, setEditor] = useState<EditorState | null>(null);
+  const [lastColor, setLastColor] = useState<HighlightColor>(readLastColor);
+  const closeEditor = useCallback(() => setEditor(null), []);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const scrollTarget = useRef<{ key: string; smooth?: boolean } | null>(null);
@@ -95,8 +119,13 @@ export default function ReaderPage() {
       if (!m || !c) return setMissing(true);
       setMeta(m);
       setContent(c);
-      setHighlights(new Map(hl.map((h) => [locKey(h.chapter, h.block, h.sentence), h.id])));
+      setHighlights(new Map(hl.map((h) => [locKey(h.chapter, h.block, h.sentence), { id: h.id, color: h.color ?? 'yellow' }])));
       const goto = (location.state as GotoState | null)?.goto;
+      const search = (location.state as GotoState | null)?.search;
+      if (search && m.hasText) {
+        setQuery(search);
+        setPanel('search');
+      }
       const start: Loc & { pdfPage?: number } = goto ?? pos ?? { chapter: 0, block: 0, sentence: 0 };
       const mode: ViewMode = !m.hasText || m.format === 'pdf' && pos?.viewMode === 'original' && !goto ? 'original' : 'reading';
       setViewMode(mode);
@@ -253,25 +282,83 @@ export default function ReaderPage() {
     void player.load(meta, content, loc, { autoplay: true });
   };
 
-  const toggleHighlight = async (keys: string[], remove: boolean) => {
+  const rememberColor = (c: HighlightColor) => {
+    setLastColor(c);
+    try {
+      localStorage.setItem(LAST_COLOR_KEY, c);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  /** Apply a colour to the selected sentences, or remove their highlight when color is null. */
+  const applyHighlight = async (keys: string[], color: HighlightColor | null) => {
     if (!content) return;
     const next = new Map(highlights);
-    if (remove) {
-      const ids = keys.map((k) => next.get(k)).filter(Boolean) as string[];
+    if (color === null) {
+      const ids = keys.map((k) => next.get(k)?.id).filter(Boolean) as string[];
       keys.forEach((k) => next.delete(k));
+      setHighlights(next);
       await storage.deleteHighlights(ids);
-    } else {
-      const items = keys
-        .filter((k) => !next.has(k))
-        .map((k) => {
-          const [c, b, s] = k.split(':').map(Number);
-          const hid = uid();
-          next.set(k, hid);
-          return { id: hid, bookId: id, chapter: c, block: b, sentence: s, excerpt: content.chapters[c].blocks[b].sentences[s], createdAt: Date.now() };
-        });
-      await storage.putHighlights(items);
+      return;
     }
+    rememberColor(color);
+    const items = keys.map((k) => {
+      const [c, b, s] = k.split(':').map(Number);
+      const hid = next.get(k)?.id ?? uid();
+      next.set(k, { id: hid, color });
+      return { id: hid, bookId: id, chapter: c, block: b, sentence: s, color, excerpt: content.chapters[c].blocks[b].sentences[s], createdAt: Date.now() };
+    });
     setHighlights(next);
+    await storage.putHighlights(items);
+  };
+
+  // ---------- Notes ----------
+  const chapterTitleOf = (c: number) => content?.chapters[c]?.title ?? '';
+  const openNewNote = (keys: string[], quote?: string) => {
+    if (!content || !keys.length) return;
+    const [c, b, s] = keys[0].split(':').map(Number);
+    const text = quote || keys.map((k) => {
+      const [kc, kb, ks] = k.split(':').map(Number);
+      return content.chapters[kc]?.blocks[kb]?.sentences[ks] ?? '';
+    }).join(' ') || content.chapters[c]?.blocks[b]?.sentences[s] || '';
+    setEditor({ keys, draft: { quote: text.length > 600 ? `${text.slice(0, 599)}…` : text, text: '', color: lastColor, chapterTitle: chapterTitleOf(c) } });
+  };
+  const editNote = (n: Note) => setEditor({ keys: n.keys, draft: { id: n.id, quote: n.quote, text: n.text, color: n.color, chapterTitle: n.chapterTitle } });
+  const openNoteById = (noteId: string) => {
+    const n = notes.find((x) => x.id === noteId);
+    if (n) editNote(n);
+  };
+  const saveNote = async (d: NoteDraft) => {
+    if (!editor || !content) return;
+    rememberColor(d.color);
+    const existing = d.id ? notes.find((n) => n.id === d.id) : undefined;
+    const [c, b, s] = editor.keys[0].split(':').map(Number);
+    const note: Note = existing
+      ? { ...existing, text: d.text, color: d.color, updatedAt: Date.now() }
+      : {
+          id: uid(),
+          bookId: id,
+          chapter: c,
+          block: b,
+          sentence: s,
+          keys: editor.keys,
+          quote: d.quote,
+          text: d.text,
+          color: d.color,
+          chapterTitle: chapterTitleOf(c),
+          pdfPage: content.chapters[c]?.blocks[b]?.page,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        };
+    await storage.putNote(note);
+    setEditor(null);
+    toast(existing ? 'Note updated.' : 'Note saved.', 'success');
+  };
+  const deleteNote = async (noteId: string) => {
+    await storage.deleteNote(noteId);
+    setEditor(null);
+    toast('Note deleted.');
   };
 
   const currentBookmark = useMemo(() => {
@@ -371,7 +458,18 @@ export default function ReaderPage() {
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  const highlightSet = useMemo(() => new Set(highlights.keys()), [highlights]);
+  const highlightColors = useMemo(() => new Map([...highlights].map(([k, v]) => [k, v.color])), [highlights]);
+  const noteMarks = useMemo<NoteMarks>(() => {
+    const covered = new Map<string, HighlightColor>();
+    const ends = new Map<string, string>();
+    for (const n of notes) {
+      if (n.chapter !== chapter && !n.keys.some((k) => k.startsWith(`${chapter}:`))) continue;
+      n.keys.forEach((k) => covered.set(k, n.color));
+      const last = n.keys[n.keys.length - 1];
+      if (last) ends.set(last, n.id);
+    }
+    return { covered, ends };
+  }, [notes, chapter]);
   const bookmarkedBlocks = useMemo(() => new Set(bookmarks.filter((b) => b.chapter === chapter).map((b) => b.block)), [bookmarks, chapter]);
 
   // ---------- Render ----------
@@ -431,8 +529,13 @@ export default function ReaderPage() {
           </button>
         )}
         {meta.hasText && (
-          <button className="btn-icon" aria-label="Search in book" aria-pressed={panel === 'search'} onClick={() => togglePanel('search')}>
+          <button className="btn-icon hidden sm:inline-grid" aria-label="Search in book" aria-pressed={panel === 'search'} onClick={() => togglePanel('search')}>
             <Search size={18} />
+          </button>
+        )}
+        {meta.hasText && (
+          <button className="btn-icon hidden sm:inline-grid" aria-label="Notes in this book" aria-pressed={panel === 'notes'} onClick={() => togglePanel('notes')}>
+            <StickyNote size={18} />
           </button>
         )}
         <button className="btn-icon" aria-label={currentBookmark ? 'Remove bookmark' : 'Add bookmark'} onClick={toggleBookmark} onContextMenu={(e) => (e.preventDefault(), togglePanel('marks'))}>
@@ -441,6 +544,11 @@ export default function ReaderPage() {
         <button className="btn-icon hidden sm:inline-grid" aria-label="Bookmarks in this book" aria-pressed={panel === 'marks'} onClick={() => togglePanel('marks')}>
           <span className="text-xs font-semibold tabular-nums">{bookmarks.length}</span>
         </button>
+        {meta.hasText && (
+          <Link to={`/summary/${id}`} className="btn-icon hidden sm:inline-grid" aria-label="Book summary" title="Summary">
+            <Sparkles size={18} />
+          </Link>
+        )}
         {viewMode === 'reading' && (
           <button className="btn-icon" aria-label="Text and theme settings" aria-pressed={panel === 'type'} onClick={() => togglePanel('type')}>
             <Type size={18} />
@@ -455,6 +563,36 @@ export default function ReaderPage() {
           <button className="btn-icon md:hidden" aria-label={narratingThis ? 'Pause narration' : 'Listen'} onClick={() => startNarration()}>
             <Headphones size={18} />
           </button>
+        )}
+        {meta.hasText && (
+          <div className="sm:hidden">
+            <Popover
+              label="More reader tools"
+              side="bottom"
+              trigger={() => (
+                <button className="btn-icon" aria-label="More reader tools">
+                  <MoreHorizontal size={19} />
+                </button>
+              )}
+            >
+              <div className="-m-2 flex flex-col text-sm">
+                {(
+                  [
+                    ['search', 'Search', Search],
+                    ['notes', `Notes (${notes.length})`, StickyNote],
+                    ['marks', `Bookmarks (${bookmarks.length})`, BookmarksIcon],
+                  ] as const
+                ).map(([name, label, Icon]) => (
+                  <button key={name} className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-bg" onClick={() => setPanel(name)}>
+                    <Icon size={16} /> {label}
+                  </button>
+                ))}
+                <Link to={`/summary/${id}`} className="flex items-center gap-3 rounded-lg px-3 py-2.5 hover:bg-bg">
+                  <Sparkles size={16} /> Summary
+                </Link>
+              </div>
+            </Popover>
+          </div>
         )}
       </header>
 
@@ -487,7 +625,7 @@ export default function ReaderPage() {
                   <div className="mx-auto mb-2 font-sans text-[12px] font-semibold uppercase tracking-[0.18em] text-muted" style={{ maxWidth: `${settings.contentWidth}ch` }}>
                     {isPdf ? `Part ${chapter + 1} of ${content.chapters.length}` : `Chapter ${chapter + 1} of ${content.chapters.length}`}
                   </div>
-                  {ch && <ReadingView chapter={ch} chapterIndex={chapter} settings={settings} highlights={highlightSet} bookmarkedBlocks={bookmarkedBlocks} query={panel === 'search' ? query : ''} onHighlight={toggleHighlight} onReadFrom={(k) => {
+                  {ch && <ReadingView chapter={ch} chapterIndex={chapter} settings={settings} highlights={highlightColors} notes={noteMarks} bookmarkedBlocks={bookmarkedBlocks} query={panel === 'search' ? query : ''} onHighlight={applyHighlight} onNote={openNewNote} onOpenNote={openNoteById} onReadFrom={(k) => {
                     const [c, b, s] = k.split(':').map(Number);
                     startNarration({ chapter: c, block: b, sentence: s });
                   }} canNarrate={meta.hasText} />}
@@ -521,7 +659,30 @@ export default function ReaderPage() {
             <BookmarksPanel items={bookmarks} onSelect={openBookmark} />
           </SidePanel>
         )}
+        {panel === 'notes' && (
+          <SidePanel title="Notes" side="right" onClose={() => setPanel(null)}>
+            <NotesPanel
+              notes={notes}
+              onOpen={(n) => {
+                if (viewMode === 'original' && n.pdfPage !== undefined) setPdfGoTo({ page: n.pdfPage, n: Date.now() });
+                else goToLoc(n, true);
+                if (!wide) setPanel(null);
+              }}
+              onEdit={editNote}
+              onDelete={(n) => deleteNote(n.id)}
+              onNew={() => {
+                // Attach to body text, not a heading.
+                const { chapter: c, block: b0, sentence: s0 } = topLoc.current;
+                const blocks = content.chapters[c]?.blocks ?? [];
+                let b = b0;
+                while (b < blocks.length - 1 && blocks[b].type.startsWith('h')) b++;
+                openNewNote([locKey(c, b, b === b0 ? s0 : 0)]);
+              }}
+            />
+          </SidePanel>
+        )}
       </div>
+      <NoteEditor draft={editor?.draft ?? null} onSave={saveNote} onDelete={deleteNote} onClose={closeEditor} />
     </div>
   );
 }

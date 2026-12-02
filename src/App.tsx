@@ -12,6 +12,9 @@ const ReaderPage = lazy(() => import('./pages/ReaderPage'));
 const ListenPage = lazy(() => import('./pages/ListenPage'));
 const BookmarksPage = lazy(() => import('./pages/BookmarksPage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
+const NotesPage = lazy(() => import('./pages/NotesPage'));
+const SummariesPage = lazy(() => import('./pages/SummariesPage'));
+const SummaryPage = lazy(() => import('./pages/SummaryPage'));
 
 function Loading() {
   return (
@@ -35,7 +38,10 @@ export default function App() {
                 <Route path="/" element={<HomePage />} />
                 <Route path="/library" element={<LibraryPage />} />
                 <Route path="/recent" element={<RecentPage />} />
+                <Route path="/notes" element={<NotesPage />} />
                 <Route path="/bookmarks" element={<BookmarksPage />} />
+                <Route path="/summaries" element={<SummariesPage />} />
+                <Route path="/summary/:id" element={<SummaryPage />} />
                 <Route path="/settings" element={<SettingsPage />} />
                 <Route path="/read/:id" element={<ReaderPage />} />
                 <Route path="/listen/:id" element={<ListenPage />} />
