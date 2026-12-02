@@ -11,6 +11,69 @@ export interface KokoroState {
   voices: VoiceInfo[];
   error?: string;
   notice?: string;
+  plan?: KokoroPlan;
+}
+
+/**
+ * How Kokoro will load on this device.
+ * iPhone and iPad (and other low-memory devices) always use WebAssembly with the 92 MB quantised model:
+ * the 326 MB WebGPU model needs more memory than iOS allows a web page, and iOS then kills the page
+ * ("A problem repeatedly occurred").
+ */
+export interface KokoroPlan {
+  device: DeviceChoice;
+  constrained: boolean;
+  reason?: 'ios' | 'memory' | 'safe-mode';
+  /** Approximate download, in MB. null = decided in the worker (auto). */
+  sizeMB: number | null;
+}
+
+const MARK = 'pageflow:kokoroLoading';
+const SAFE = 'pageflow:kokoroSafe';
+const BLOCKED = 'pageflow:kokoroBlocked';
+const ls = {
+  get: (k: string) => {
+    try {
+      return localStorage.getItem(k);
+    } catch {
+      return null;
+    }
+  },
+  set: (k: string, v: string) => {
+    try {
+      localStorage.setItem(k, v);
+    } catch {
+      /* storage unavailable */
+    }
+  },
+  del: (k: string) => {
+    try {
+      localStorage.removeItem(k);
+    } catch {
+      /* storage unavailable */
+    }
+  },
+};
+
+export const isAppleMobile = () =>
+  typeof navigator !== 'undefined' && (/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+
+export function kokoroPlan(choice: DeviceChoice): KokoroPlan {
+  const mem = typeof navigator !== 'undefined' ? (navigator as unknown as { deviceMemory?: number }).deviceMemory : undefined;
+  const reason = isAppleMobile() ? 'ios' : mem !== undefined && mem <= 4 ? 'memory' : ls.get(SAFE) ? 'safe-mode' : undefined;
+  if (reason) return { device: 'wasm', constrained: true, reason, sizeMB: 92 };
+  if (choice === 'webgpu') return { device: 'webgpu', constrained: false, sizeMB: 326 };
+  if (choice === 'wasm') return { device: 'wasm', constrained: false, sizeMB: 92 };
+  return { device: 'auto', constrained: false, sizeMB: null };
+}
+
+/** Kokoro previously crashed the page on this device even in its smallest mode. */
+export const kokoroBlocked = () => !!ls.get(BLOCKED);
+
+/** Leave low-memory mode (used from Settings). */
+export function resetKokoroSafety() {
+  ls.del(SAFE);
+  ls.del(BLOCKED);
 }
 
 export interface GeneratedAudio {
@@ -28,6 +91,33 @@ class KokoroClient {
   private pending = new Map<number, { resolve: (a: GeneratedAudio) => void; reject: (e: Error) => void }>();
   private readyWaiters: { resolve: () => void; reject: (e: Error) => void }[] = [];
 
+  constructor() {
+    // If a previous load never finished and the page didn't close normally, the browser killed the page
+    // while Kokoro was loading (on iOS: out of memory). Step down so it can't happen on every launch.
+    const raw = ls.get(MARK);
+    if (raw) {
+      ls.del(MARK);
+      try {
+        const mark = JSON.parse(raw) as { at: number; device: DeviceChoice };
+        if (Date.now() - mark.at < 60 * 60 * 1000) {
+          if (mark.device === 'wasm') {
+            ls.set(BLOCKED, '1');
+            this.state.notice = 'Kokoro closed PageFlow the last time it loaded, most likely because this device ran out of memory. Browser voices will be used instead. You can try Kokoro again from Settings.';
+          } else {
+            ls.set(SAFE, '1');
+            this.state.notice = 'Kokoro closed PageFlow the last time it loaded. It will now use its smaller WebAssembly model (about 92 MB).';
+          }
+        }
+      } catch {
+        /* ignore a malformed mark */
+      }
+    }
+    if (typeof window !== 'undefined') {
+      // A normal close or reload is not a crash.
+      window.addEventListener('pagehide', () => ls.del(MARK));
+    }
+  }
+
   getState = () => this.state;
   subscribe = (fn: () => void) => {
     this.listeners.add(fn);
@@ -40,11 +130,21 @@ class KokoroClient {
     this.listeners.forEach((l) => l());
   }
 
-  /** Starts downloading the model (on demand) and resolves when it can speak. */
-  init(device: DeviceChoice = 'auto'): Promise<void> {
+  /** Starts downloading the model (on demand) and resolves when it can speak. `force` retries after a crash. */
+  init(choice: DeviceChoice = 'auto', opts: { force?: boolean } = {}): Promise<void> {
     if (this.state.status === 'ready') return Promise.resolve();
     const waiter = new Promise<void>((resolve, reject) => this.readyWaiters.push({ resolve, reject }));
     if (this.state.status === 'loading') return waiter;
+    if (kokoroBlocked()) {
+      if (!opts.force) {
+        this.fail('Kokoro closed PageFlow last time it loaded on this device, most likely because it ran out of memory.');
+        return waiter;
+      }
+      ls.del(BLOCKED);
+    }
+    const plan = kokoroPlan(choice);
+    const device = plan.device;
+    ls.set(MARK, JSON.stringify({ at: Date.now(), device }));
     if (typeof Worker === 'undefined') {
       this.fail('Web Workers are not available in this browser.');
       return waiter;
@@ -59,10 +159,12 @@ class KokoroClient {
     this.worker.onmessage = (e) => this.onMessage(e.data);
     this.worker.onerror = (e) => this.fail(e.message || 'The voice engine stopped unexpectedly.');
     this.worker.postMessage({ type: 'init', device });
+    this.set({ plan });
     return waiter;
   }
 
   private fail(message: string) {
+    ls.del(MARK);
     this.set({ status: 'error', error: message });
     this.readyWaiters.splice(0).forEach((w) => w.reject(new Error(message)));
     this.pending.forEach((p) => p.reject(new Error(message)));
@@ -91,7 +193,8 @@ class KokoroClient {
             engine: 'kokoro' as const,
             grade: v.overallGrade,
           }));
-        this.set({ status: 'ready', backend: msg.backend as 'webgpu' | 'wasm', voices });
+        ls.del(MARK);
+        this.set({ status: 'ready', backend: msg.backend as 'webgpu' | 'wasm', voices, notice: undefined });
         this.readyWaiters.splice(0).forEach((w) => w.resolve());
         break;
       }

@@ -2,6 +2,7 @@ import { RefreshCw, WifiOff, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { applyUpdate, dismissUpdate, usePwa } from '../../services/pwa/pwa';
 import { useToast } from './Toast';
+import { kokoro } from '../../services/tts/kokoroClient';
 
 /** Tells the user when a new version is ready, when the app becomes available offline, and when they go offline. */
 export function PwaBanner() {
@@ -10,6 +11,13 @@ export function PwaBanner() {
   const [offlineDismissed, setOfflineDismissed] = useState(false);
   const announced = useRef(false);
   const wasReady = useRef(pwa.offlineReady);
+
+  useEffect(() => {
+    // If Kokoro took the page down last time, say so once at launch.
+    const notice = kokoro.getState().notice;
+    if (notice) toast(notice, 'info');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     // Announce once, the first time the app finishes caching itself.

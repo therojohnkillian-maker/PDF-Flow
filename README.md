@@ -68,7 +68,9 @@ Because the summaries quote the book's own sentences, they never invent facts. T
 2. The model runs in a Web Worker (`src/workers/kokoro.worker.ts`), so the interface stays responsive.
 3. Text is spoken **one sentence at a time**. While a sentence plays, the next three are generated, so playback continues without gaps and the highlight always matches the audio.
 4. Speed uses the audio element's `playbackRate` with pitch preserved, so changes are immediate. With browser voices, the current sentence restarts at the new rate.
-5. If Kokoro can't start (no WebGPU or WebAssembly, the download is blocked, or the device runs out of memory), PageFlow switches to the Web Speech API and says so. In Settings you can choose to show an error instead.
+5. **iPhone and iPad (and devices reporting 4 GB of memory or less) always use WebAssembly with the 92 MB q8 model.** iOS 26 Safari has WebGPU, but the 326 MB fp32 WebGPU model needs more memory than iOS allows a web page, and iOS kills the page ("A problem repeatedly occurred").
+6. **Crash guard.** Before loading, PageFlow writes a marker that it clears when loading finishes, fails, or the page closes normally. If the marker is still there at the next launch, the page was killed mid-load: after a WebGPU load, Kokoro switches to low-memory mode (WebAssembly, 92 MB); after a WebAssembly load, Kokoro is paused on that device and browser voices are used. Either way the app says so at launch and in Settings, and **Try Kokoro again** / **Use automatic again** undo it.
+7. If Kokoro can't start (no WebGPU or WebAssembly, the download is blocked, or the device runs out of memory), PageFlow switches to the Web Speech API and says so. In Settings you can choose to show an error instead.
 
 Only voices the active engine actually reports are listed. Kokoro's voices appear after the model loads. Browser voices depend on your device. Most browsers don't report a voice's gender, so PageFlow doesn't guess it.
 
@@ -156,6 +158,7 @@ PAGEFLOW_URL=http://localhost:4173/ PAGEFLOW_SAMPLES=/tmp/pageflow-samples pytho
 PAGEFLOW_URL=http://localhost:4173/ PAGEFLOW_SAMPLES=/tmp/pageflow-samples python3 tests/e2e_features.py
 
 PAGEFLOW_URL=http://localhost:4173/ PAGEFLOW_SAMPLES=/tmp/pageflow-samples python3 tests/e2e_loading.py
+PAGEFLOW_URL=http://localhost:4173/ PAGEFLOW_SAMPLES=/tmp/pageflow-samples python3 tests/e2e_kokoro_mobile.py
 
 # Offline test: serve dist/ under a subpath, as GitHub Pages does
 mkdir -p /tmp/site && ln -sfn "$PWD/dist" /tmp/site/PDF-Flow && (cd /tmp/site && python3 -m http.server 4174 &)
@@ -164,8 +167,8 @@ PAGEFLOW_URL=http://localhost:4174/PDF-Flow/ PAGEFLOW_SAMPLES=/tmp/pageflow-samp
 
 ## Known limitations
 
-- **Kokoro download size.** The first narration downloads 90–330 MB. Low-memory phones may fail to load the WebGPU model. Choose the WebAssembly backend in Settings, or use browser voices.
-- **Kokoro on iOS.** WebGPU in Safari is new, and memory limits are strict. Expect WebAssembly (slower generation) or the browser-voice fallback on older iPhones.
+- **Kokoro download size.** The first narration downloads about 92 MB (WebAssembly) or 326 MB (WebGPU on desktops).
+- **Kokoro on iOS** runs on WebAssembly, single-threaded, so generating speech is slower than on a desktop; the player prepares the next sentences ahead to hide this. The fix for the iOS crash was checked in an emulated iPhone 13 profile in Chrome, not on a real iPhone, because the model download is blocked in the build environment.
 - **Generation speed.** On WebAssembly, each sentence can take longer to generate than to play on slower devices, which causes short pauses between sentences.
 - **±10 s with browser voices** moves by whole sentences, because the Web Speech API can't seek inside an utterance.
 - **PDF reading order.** Reconstruction handles typical single-column books and reports well. Complex multi-column layouts, tables, footnotes and equations may come out in an imperfect order. Original PDF mode is always available.

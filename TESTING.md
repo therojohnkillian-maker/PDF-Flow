@@ -54,6 +54,22 @@ Uses a generated 400-page PDF and Chrome's CPU throttling so progress is visible
 | On a 390 px phone the Imports panel fits the screen and sits above the tab bar | ✅ |
 | No page errors | ✅ |
 
+## Kokoro on iPhone (`tests/e2e_kokoro_mobile.py`, 20 checks, all passing)
+
+Chrome with an iPhone 13 profile (iOS 26 Safari user agent, 390 px, touch) and WebGPU reported as available. The Kokoro worker is replaced by a stand-in that records how it was started and fails like a blocked download, because Hugging Face is unreachable from the build environment.
+
+| Check | Status |
+| --- | --- |
+| Settings explains that iPhone uses WebAssembly, shows "about 92 MB", hides the WebGPU option | ✅ |
+| Kokoro starts on WebAssembly (q8, 92 MB), even when WebGPU was saved as the backend | ✅ |
+| A failed load shows its error and leaves no crash marker; a normal reload is not a crash | ✅ |
+| After a simulated crash: message at launch and in Settings; Kokoro paused on the device | ✅ |
+| After a crash, Listen uses the browser voice and does not start Kokoro | ✅ |
+| "Try Kokoro again" retries on WebAssembly | ✅ |
+| Desktop with WebGPU chosen starts on WebGPU; a crash there steps down to WebAssembly | ✅ |
+| "Use automatic again" leaves low-memory mode | ✅ |
+| No page errors | ✅ |
+
 ## Offline use (`tests/e2e_offline.py`, 17 checks, all passing)
 
 Served from a `/PDF-Flow/` subpath, as on GitHub Pages, with the browser's network switched off after the first visit.
@@ -79,5 +95,6 @@ Served from a `/PDF-Flow/` subpath, as on GitHub Pages, with the browser's netwo
 - [ ] Change speed during Kokoro playback: the voice speeds up immediately without changing pitch.
 - [ ] Import a large PDF (300+ pages): the progress bar advances and the interface stays responsive.
 - [ ] Turn the network off after the model has been downloaded once: narration still works.
+- [ ] **iPhone (home-screen app):** Settings → Load Kokoro voices downloads about 92 MB without the page closing, then a voice preview plays.
 - [ ] Install the app (Chrome/Edge install button, or Safari → Share → Add to Home Screen), switch on airplane mode and open it from the home screen.
 - [ ] Push a change and reopen the app: the "new version is ready" notice appears, and Reload shows the change.

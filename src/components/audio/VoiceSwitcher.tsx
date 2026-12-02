@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { VoiceInfo } from '../../types';
 import { useSettings } from '../../hooks/useSettings';
 import { useKokoro, usePlayer } from '../../hooks/useStores';
-import { kokoro } from '../../services/tts/kokoroClient';
+import { kokoro, kokoroPlan } from '../../services/tts/kokoroClient';
 import { listWebVoices, webSpeechSupported } from '../../services/tts/webSpeech';
 import { ProgressBar } from '../common/ProgressBar';
 import { Popover } from './Popover';
@@ -69,8 +69,8 @@ export function VoiceSwitcherPanel() {
             </>
           ) : (
             <>
-              <span>{k.status === 'error' ? `Kokoro is unavailable: ${k.error}` : "Kokoro's voices appear once the voice model has loaded."}</span>
-              <button className="btn-soft self-start" onClick={() => kokoro.init(settings.kokoroDevice).catch(() => undefined)}>
+              <span>{k.notice ?? (k.status === 'error' ? `Kokoro is unavailable: ${k.error}` : `Kokoro's voices appear once the voice model has loaded (${kokoroPlan(settings.kokoroDevice).sizeMB ? `about ${kokoroPlan(settings.kokoroDevice).sizeMB} MB` : 'one-time download'}).`)}</span>
+              <button className="btn-soft self-start" onClick={() => kokoro.init(settings.kokoroDevice, { force: true }).catch(() => undefined)}>
                 <Download size={14} /> {k.status === 'error' ? 'Try again' : 'Load voices'}
               </button>
             </>

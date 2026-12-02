@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { VoiceInfo } from '../../types';
 import { useSettings } from '../../hooks/useSettings';
 import { useKokoro, usePlayer } from '../../hooks/useStores';
-import { kokoro } from '../../services/tts/kokoroClient';
+import { kokoro, kokoroBlocked, kokoroPlan, resetKokoroSafety } from '../../services/tts/kokoroClient';
 import { listWebVoices, speakWeb, webSpeechSupported } from '../../services/tts/webSpeech';
 import { player } from '../../services/player/PlayerService';
 import { ProgressBar } from '../common/ProgressBar';
@@ -122,6 +122,20 @@ export function VoicePicker() {
     }
   };
 
+  const [, setSafetyTick] = useState(0);
+  const plan = kokoroPlan(settings.kokoroDevice);
+  const blocked = k.status !== 'ready' && kokoroBlocked();
+  const sizeText = plan.sizeMB ? `about ${plan.sizeMB} MB on this device` : 'about 92–326 MB depending on backend';
+  const constrainedNote =
+    plan.reason === 'ios'
+      ? 'On iPhone and iPad, Kokoro uses WebAssembly and its smaller model, because the WebGPU model needs more memory than iOS allows a web page.'
+      : plan.reason === 'memory'
+        ? 'This device reports limited memory, so Kokoro uses WebAssembly and its smaller model.'
+        : plan.reason === 'safe-mode'
+          ? 'Kokoro is in low-memory mode on this device because a previous load closed the app.'
+          : null;
+  const load = () => kokoro.init(settings.kokoroDevice, { force: true }).catch(() => undefined);
+
   return (
     <div className="flex flex-col gap-4">
       <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Narration engine">
@@ -132,7 +146,7 @@ export function VoicePicker() {
             </span>
             <span className="rounded-full bg-accent px-2 py-0.5 text-[11px] text-primary">Recommended</span>
           </span>
-          <span className="leading-relaxed text-muted">Natural neural voices generated on this device. Uses WebGPU when available, WebAssembly otherwise. Downloads once (about 90–330 MB depending on backend), then loads from cache.</span>
+          <span className="leading-relaxed text-muted">Natural neural voices generated on this device. Uses WebGPU when available, WebAssembly otherwise. Downloads once ({sizeText}), then loads from cache.</span>
         </button>
         <button role="radio" aria-checked={settings.engine === 'webspeech'} disabled={!webSpeechSupported()} onClick={() => update({ engine: 'webspeech' })} className={`flex flex-col gap-2 rounded-xl border p-4 text-left text-[13px] disabled:opacity-50 ${settings.engine === 'webspeech' ? 'border-[1.5px] border-primary bg-surface' : 'border-line bg-bg'}`}>
           <span className="flex items-center justify-between font-semibold">
@@ -154,7 +168,17 @@ export function VoicePicker() {
           </select>
         </label>
       )}
-      {showKokoro && (
+      {showKokoro && constrainedNote && (
+        <div className="flex flex-col gap-2 rounded-xl bg-bg p-3 text-xs leading-relaxed text-muted sm:flex-row sm:items-center sm:justify-between" data-kokoro-constrained={plan.reason}>
+          <span>{constrainedNote}</span>
+          {plan.reason === 'safe-mode' && (
+            <button className="btn-soft shrink-0" onClick={() => { resetKokoroSafety(); setSafetyTick((t) => t + 1); }}>
+              Use automatic again
+            </button>
+          )}
+        </div>
+      )}
+      {showKokoro && !plan.constrained && (
         <label className="flex items-center justify-between gap-3 text-[13px]">
           <span className="font-medium">Kokoro backend</span>
           <select value={settings.kokoroDevice} onChange={(e) => update({ kokoroDevice: e.target.value as 'auto' | 'webgpu' | 'wasm' })} className="rounded-full border border-line bg-surface px-3 py-1.5" aria-describedby="backend-note">
@@ -172,9 +196,16 @@ export function VoicePicker() {
 
       {showKokoro && k.status !== 'ready' ? (
         <div className="flex flex-col items-start gap-3 rounded-xl border border-dashed border-line p-4 text-[13px] text-muted">
-          <p className="leading-relaxed">Kokoro's voice list appears once the model is loaded. It downloads automatically the first time you press Listen, or you can load it now.</p>
-          <button className="btn-soft" disabled={k.status === 'loading'} onClick={() => kokoro.init(settings.kokoroDevice).catch(() => undefined)}>
-            {k.status === 'loading' ? <Spinner size={14} /> : <Download size={15} />} {k.status === 'loading' ? 'Downloading…' : k.status === 'error' ? 'Try again' : 'Load Kokoro voices'}
+          {blocked || k.notice ? (
+            <p className="leading-relaxed text-ink" role="alert">{k.notice ?? 'Kokoro closed PageFlow last time it loaded on this device, most likely because it ran out of memory. Browser voices are used instead.'}</p>
+          ) : k.status === 'error' ? (
+            <p className="leading-relaxed text-danger">Kokoro couldn't start: {k.error}</p>
+          ) : (
+            <p className="leading-relaxed">Kokoro's voice list appears once the model is loaded. It downloads automatically the first time you press Listen, or you can load it now ({sizeText}).</p>
+          )}
+          {k.status === 'loading' && <ProgressBar value={k.total ? k.loaded / k.total : null} className="w-full" label="Kokoro download" />}
+          <button className="btn-soft" disabled={k.status === 'loading'} onClick={load}>
+            {k.status === 'loading' ? <Spinner size={14} /> : <Download size={15} />} {k.status === 'loading' ? (k.total ? `Downloading… ${Math.round((k.loaded / k.total) * 100)}%` : 'Starting…') : k.status === 'error' || blocked ? 'Try Kokoro again' : 'Load Kokoro voices'}
           </button>
         </div>
       ) : (
