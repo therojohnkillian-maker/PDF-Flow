@@ -4,6 +4,9 @@ import { AppShell } from './components/navigation/AppShell';
 import { SettingsProvider } from './hooks/useSettings';
 import { ToastProvider } from './components/common/Toast';
 import { PwaBanner } from './components/common/PwaBanner';
+import { ImportTray } from './components/library/ImportProgress';
+import { TopLoadingBar } from './components/common/TopLoadingBar';
+import { useLoadingTask } from './services/loading';
 import { HomePage } from './pages/HomePage';
 import { LibraryPage } from './pages/LibraryPage';
 import { RecentPage } from './pages/RecentPage';
@@ -18,6 +21,8 @@ const SummariesPage = lazy(() => import('./pages/SummariesPage'));
 const SummaryPage = lazy(() => import('./pages/SummaryPage'));
 
 function Loading() {
+  // Lazy page code is downloading (or loading from the offline cache).
+  useLoadingTask('route', true);
   return (
     <div className="grid h-full place-items-center text-muted" role="status">
       <span className="flex items-center gap-2 text-sm">
@@ -32,8 +37,10 @@ export default function App() {
     <SettingsProvider>
       <ToastProvider>
         <PwaBanner />
+        <TopLoadingBar />
         {/* Hash routing keeps deep links and refreshes working on GitHub Pages without a server. */}
         <HashRouter>
+          <ImportTray />
           <AppShell>
             <Suspense fallback={<Loading />}>
               <Routes>

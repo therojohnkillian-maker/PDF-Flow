@@ -1,12 +1,11 @@
 import { Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { useImporter } from '../../hooks/useImporter';
-import { ProgressBar } from '../common/ProgressBar';
 
 export function ImportZone({ large = false }: { large?: boolean }) {
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
-  const { jobs, importFiles } = useImporter();
+  const { importFiles } = useImporter();
 
   return (
     <div>
@@ -41,19 +40,6 @@ export function ImportZone({ large = false }: { large?: boolean }) {
         </div>
         <input ref={input} type="file" accept=".pdf,.epub,application/pdf,application/epub+zip" multiple className="sr-only" onChange={(e) => e.target.files && importFiles(e.target.files).finally(() => (e.target.value = ''))} />
       </div>
-      {jobs.length > 0 && (
-        <ul className="mt-3 flex flex-col gap-2" aria-live="polite">
-          {jobs.map((j) => (
-            <li key={j.fileName} className="card flex flex-col gap-2 px-4 py-3 text-sm">
-              <div className="flex justify-between gap-4">
-                <span className="truncate font-medium">{j.fileName}</span>
-                <span className={j.stage === 'error' ? 'text-danger' : 'text-muted'}>{j.message}</span>
-              </div>
-              {j.stage !== 'error' && <ProgressBar value={j.fraction} label={`Importing ${j.fileName}`} />}
-            </li>
-          ))}
-        </ul>
-      )}
     </div>
   );
 }

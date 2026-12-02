@@ -334,3 +334,25 @@ input[type='range'].range::-moz-range-thumb {
     scroll-behavior: auto !important;
   }
 }
+
+/* ---------- Loading ---------- */
+@keyframes pf-shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+.skeleton {
+  background: linear-gradient(100deg, rgb(var(--line)) 30%, rgb(var(--surface)) 50%, rgb(var(--line)) 70%);
+  background-size: 200% 100%;
+  animation: pf-shimmer 1.6s linear infinite;
+}
+@keyframes pf-indeterminate {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(250%); }
+}
+.bar-indeterminate {
+  width: 40%;
+  animation: pf-indeterminate 1.2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton, .bar-indeterminate { animation: none; }
+}

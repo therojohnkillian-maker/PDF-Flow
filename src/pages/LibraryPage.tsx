@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { useLibrary } from '../hooks/useStores';
 import { BookTile } from '../components/library/BookCard';
 import { ImportZone } from '../components/library/ImportZone';
+import { PendingBookTile, usePendingTiles } from '../components/library/ImportProgress';
 import type { BookMeta } from '../types';
 
 type Sort = 'recent' | 'added' | 'title' | 'author';
@@ -15,6 +16,7 @@ const SORTS: { id: Sort; label: string; fn: (a: BookMeta, b: BookMeta) => number
 
 export function LibraryPage() {
   const books = useLibrary();
+  const pending = usePendingTiles();
   const [q, setQ] = useState('');
   const [sort, setSort] = useState<Sort>('recent');
   const [format, setFormat] = useState<'all' | 'pdf' | 'epub'>('all');
@@ -55,14 +57,17 @@ export function LibraryPage() {
         </div>
       )}
       {books && books.length > 0 && list.length === 0 && <p className="mb-10 text-sm text-muted">No books match “{q}”.</p>}
-      {list.length > 0 && (
+      {(list.length > 0 || pending.length > 0) && (
         <div className="mb-12 grid grid-cols-2 gap-x-5 gap-y-8 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6">
+          {pending.map((j) => (
+            <PendingBookTile key={j.id} job={j} />
+          ))}
           {list.map((b) => (
             <BookTile key={b.id} book={b} />
           ))}
         </div>
       )}
-      <ImportZone large={books?.length === 0} />
+      <ImportZone large={books?.length === 0 && pending.length === 0} />
     </div>
   );
 }

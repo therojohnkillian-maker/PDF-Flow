@@ -4,10 +4,12 @@ import { useLibrary } from '../hooks/useStores';
 import { useSettings } from '../hooks/useSettings';
 import { ImportZone } from '../components/library/ImportZone';
 import { BookTile, ContinueCard } from '../components/library/BookCard';
+import { PendingBookTile, usePendingTiles } from '../components/library/ImportProgress';
 import { greeting } from '../utils/format';
 
 export function HomePage() {
   const books = useLibrary();
+  const pending = usePendingTiles();
   const { settings } = useSettings();
   const inProgress = useMemo(() => (books ?? []).filter((b) => b.lastOpenedAt && b.progress < 0.995).sort((a, b) => (b.lastOpenedAt ?? 0) - (a.lastOpenedAt ?? 0)).slice(0, 3), [books]);
   const recentAdds = useMemo(() => [...(books ?? [])].sort((a, b) => b.addedAt - a.addedAt).slice(0, 10), [books]);
@@ -65,17 +67,20 @@ export function HomePage() {
         </section>
       )}
 
-      {books && books.length > 0 && (
+      {((books && books.length > 0) || pending.length > 0) && (
         <section className="mb-10" aria-labelledby="h-lib">
           <div className="mb-4 flex items-baseline justify-between">
             <h2 id="h-lib" className="font-serif text-[22px] font-medium text-primary">
               My Library
             </h2>
             <Link to="/library" className="text-[13px] text-muted hover:text-primary">
-              See all {books.length}
+              See all {books?.length ?? 0}
             </Link>
           </div>
           <div className="grid grid-cols-2 gap-x-5 gap-y-7 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
+            {pending.map((j) => (
+              <PendingBookTile key={j.id} job={j} />
+            ))}
             {recentAdds.map((b) => (
               <BookTile key={b.id} book={b} />
             ))}
@@ -89,7 +94,7 @@ export function HomePage() {
             Import documents
           </h2>
         )}
-        <ImportZone large={books?.length === 0} />
+        <ImportZone large={books?.length === 0 && pending.length === 0} />
       </section>
     </div>
   );

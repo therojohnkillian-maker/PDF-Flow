@@ -7,8 +7,8 @@ import { getSummary, summaryAsContent } from '../services/summary/client';
 import { player } from '../services/player/PlayerService';
 import { usePlayer } from '../hooks/useStores';
 import { Cover } from '../components/common/Cover';
-import { ProgressBar } from '../components/common/ProgressBar';
-import { Spinner } from '../components/audio/icons';
+import { LoadingPanel } from '../components/common/LoadingPanel';
+import { useLoadingTask } from '../services/loading';
 import { useToast } from '../components/common/Toast';
 import { formatClock } from '../utils/format';
 
@@ -26,6 +26,7 @@ export default function SummaryPage() {
   const [summary, setSummary] = useState<BookSummary | null>(null);
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  useLoadingTask('summary', !error && !summary, summary ? 1 : 0.05 + progress * 0.95);
   const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -106,17 +107,7 @@ export default function SummaryPage() {
       </div>
     );
 
-  if (!meta || !summary)
-    return (
-      <div className="grid h-full place-items-center p-8" role="status">
-        <div className="flex w-full max-w-xs flex-col items-center gap-3 text-center text-sm text-muted">
-          <span className="flex items-center gap-2">
-            <Spinner /> {meta ? `Summarising “${meta.title}”…` : 'Opening summary…'}
-          </span>
-          {meta && <ProgressBar value={progress} className="w-full" label="Summary progress" />}
-        </div>
-      </div>
-    );
+  if (!meta || !summary) return <LoadingPanel book={meta} label={meta ? 'Writing the summary' : 'Opening summary'} value={meta ? 0.05 + progress * 0.95 : 0.02} ceiling={meta ? Math.min(0.98, 0.1 + progress * 0.95) : 0.05} />;
 
   const readMin = summary.wordCount / 230;
   const listenMin = summary.wordCount / 155;

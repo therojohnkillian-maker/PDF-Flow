@@ -2,7 +2,8 @@ import { ChevronLeft, ChevronRight, Expand, Minimize, MoveHorizontal, ZoomIn, Zo
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
 import { loadPdfJs, openPdf } from '../../services/pdf/pdfjs';
-import { Spinner } from '../audio/icons';
+import { LoadingPanel } from '../common/LoadingPanel';
+import { useLoadingTask } from '../../services/loading';
 
 interface Props {
   blob: Blob;
@@ -90,8 +91,8 @@ function PdfPage({ pdf, index, scale, visible, query, width, height }: { pdf: PD
       <canvas ref={canvasRef} />
       <div ref={textRef} className="textLayer" />
       {visible && !rendered && (
-        <div className="absolute inset-0 grid place-items-center text-[#788078]">
-          <Spinner size={20} />
+        <div className="skeleton absolute inset-0 grid place-items-end p-4" data-page-loading>
+          <span className="rounded-full bg-surface/80 px-2.5 py-1 font-sans text-[11px] font-medium text-muted">Rendering page {index + 1}…</span>
         </div>
       )}
     </div>
@@ -110,16 +111,26 @@ export function PdfViewer({ blob, initialPage, goTo, query, onPageChange }: Prop
   const [visibleRange, setVisibleRange] = useState<[number, number]>([0, 2]);
   const [fullscreen, setFullscreen] = useState(false);
   const pendingPage = useRef<number | null>(initialPage);
+  const [prep, setPrep] = useState({ value: 0.05, ceiling: 0.3, label: 'Loading the PDF engine' });
+  useLoadingTask('open-pdf', !pdf && !error, prep.value);
 
   useEffect(() => {
     let doc: PDFDocumentProxy | null = null;
     let alive = true;
-    blob
-      .arrayBuffer()
-      .then((buf) => openPdf(buf))
+    setPrep({ value: 0.05, ceiling: 0.3, label: 'Loading the PDF engine' });
+    loadPdfJs()
+      .then(() => {
+        if (alive) setPrep({ value: 0.3, ceiling: 0.45, label: 'Reading the file' });
+        return blob.arrayBuffer();
+      })
+      .then((buf) => {
+        if (alive) setPrep({ value: 0.45, ceiling: 0.8, label: 'Opening the document' });
+        return openPdf(buf, (f) => alive && setPrep({ value: 0.45 + f * 0.35, ceiling: 0.85, label: 'Opening the document' }));
+      })
       .then(async (d) => {
         doc = d;
         if (!alive) return d.destroy();
+        setPrep({ value: 0.85, ceiling: 0.97, label: `Preparing ${d.numPages} ${d.numPages === 1 ? 'page' : 'pages'}` });
         const p1 = await d.getPage(1);
         const vp = p1.getViewport({ scale: 1 });
         setBase({ w: vp.width, h: vp.height });
@@ -230,11 +241,7 @@ export function PdfViewer({ blob, initialPage, goTo, query, onPageChange }: Prop
     <div ref={wrapRef} className="relative flex h-full flex-col bg-bg">
       <div ref={scrollRef} onScroll={updateFromScroll} className="min-h-0 flex-1 overflow-auto scrollbar-thin" tabIndex={0} aria-label="PDF pages">
         {!pdf ? (
-          <div className="grid h-full place-items-center text-muted" role="status">
-            <span className="flex items-center gap-2 text-sm">
-              <Spinner /> Opening PDF…
-            </span>
-          </div>
+          <LoadingPanel compact label={prep.label} value={prep.value} ceiling={prep.ceiling} />
         ) : (
           <div className="flex flex-col items-center px-4 pb-28 pt-6" style={{ gap: GAP, minWidth: pageW + 32 }}>
             {Array.from({ length: numPages }, (_, i) => (

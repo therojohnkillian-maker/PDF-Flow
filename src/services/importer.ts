@@ -9,6 +9,27 @@ export interface ImportProgress {
   message: string;
 }
 
+export const abortError = () => new DOMException('Import cancelled', 'AbortError');
+export const isAbort = (e: unknown) => (e as Error)?.name === 'AbortError';
+
+/** Read a file with real progress. Matters for large files and for files that the OS has to fetch from cloud storage. */
+function readFile(file: File, onProgress: (f: number) => void, signal?: AbortSignal): Promise<ArrayBuffer> {
+  if (typeof FileReader === 'undefined') return file.arrayBuffer();
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    const abort = () => reader.abort();
+    signal?.addEventListener('abort', abort, { once: true });
+    reader.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / Math.max(1, e.total));
+    reader.onload = () => {
+      signal?.removeEventListener('abort', abort);
+      resolve(reader.result as ArrayBuffer);
+    };
+    reader.onerror = () => reject(reader.error ?? new Error(`Couldn't read ${file.name}.`));
+    reader.onabort = () => reject(abortError());
+    reader.readAsArrayBuffer(file);
+  });
+}
+
 function titleFromFile(name: string) {
   return name.replace(/\.(pdf|epub)$/i, '').replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim() || 'Untitled';
 }
@@ -20,13 +41,17 @@ export function detectFormat(file: File): 'pdf' | 'epub' | null {
   return null;
 }
 
-export async function importFile(file: File, onProgress: (p: ImportProgress) => void): Promise<BookMeta> {
+export async function importFile(file: File, onProgress: (p: ImportProgress) => void, signal?: AbortSignal): Promise<BookMeta> {
   const format = detectFormat(file);
-  const report = (stage: ImportProgress['stage'], fraction: number, message: string) => onProgress({ fileName: file.name, stage, fraction, message });
+  // Every progress report is also a cancellation point, so long extractions stop promptly.
+  const report = (stage: ImportProgress['stage'], fraction: number, message: string) => {
+    if (signal?.aborted) throw abortError();
+    onProgress({ fileName: file.name, stage, fraction, message });
+  };
   if (!format) throw new Error(`${file.name} is not a PDF or EPUB file.`);
 
-  report('reading', 0.02, 'Reading file');
-  const buffer = await file.arrayBuffer();
+  report('reading', 0.01, 'Reading file');
+  const buffer = await readFile(file, (f) => report('reading', 0.01 + f * 0.04, `Reading file · ${Math.round(f * 100)}%`), signal);
   const id = uid();
   let meta: BookMeta;
   let content: BookContent;
@@ -42,8 +67,12 @@ export async function importFile(file: File, onProgress: (p: ImportProgress) => 
     }
     report('parsing', 0.05, 'Rendering cover');
     const coverUrl = await renderCover(pdf);
-    const result = await extractPdf(pdf, (f) => report('parsing', 0.05 + f * 0.85, `Extracting text · page ${Math.round(f * pdf.numPages)} of ${pdf.numPages}`));
-    await pdf.destroy();
+    let result;
+    try {
+      result = await extractPdf(pdf, (f) => report('parsing', 0.05 + f * 0.85, `Extracting text · page ${Math.round(f * pdf.numPages)} of ${pdf.numPages}`));
+    } finally {
+      void pdf.destroy();
+    }
     content = { id, chapters: result.chapters };
     meta = {
       id,
@@ -66,6 +95,7 @@ export async function importFile(file: File, onProgress: (p: ImportProgress) => 
     try {
       result = await parseEpub(buffer, (f) => report('parsing', 0.05 + f * 0.85, 'Reading chapters'));
     } catch (e) {
+      if (isAbort(e)) throw e;
       throw new Error((e as Error).message || 'This EPUB could not be read.');
     }
     content = { id, chapters: result.chapters };
@@ -86,6 +116,7 @@ export async function importFile(file: File, onProgress: (p: ImportProgress) => 
   }
 
   report('saving', 0.95, 'Saving to this device');
+  if (signal?.aborted) throw abortError();
   await storage.addBook(meta, new Blob([buffer], { type: format === 'pdf' ? 'application/pdf' : 'application/epub+zip' }), content);
   void requestPersistentStorage();
   report('done', 1, meta.hasText ? 'Ready' : 'Imported · no text layer found');

@@ -13,7 +13,9 @@ export function loadPdfJs(): Promise<typeof PdfJs> {
   return loader;
 }
 
-export async function openPdf(data: ArrayBuffer) {
+export async function openPdf(data: ArrayBuffer, onProgress?: (fraction: number) => void) {
   const lib = await loadPdfJs();
-  return lib.getDocument({ data, isEvalSupported: false }).promise;
+  const task = lib.getDocument({ data, isEvalSupported: false });
+  if (onProgress) task.onProgress = ({ loaded, total }: { loaded: number; total: number }) => total > 0 && onProgress(Math.min(1, loaded / total));
+  return task.promise;
 }

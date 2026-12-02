@@ -33,6 +33,12 @@ Live site (after the first deploy): `https://therojohnkillian-maker.github.io/PD
 | Bookmarks | Per book and across books, plus "Read aloud from here" |
 | Storage | Library survives refresh, storage usage shown, delete individual books, clear all data, documents shown separately from the cached voice model |
 
+## Loading and progress
+
+- **Imports** run one at a time in an app-wide queue, so they keep going if you move to another page. In the library each file appears as a placeholder book with a percentage, a progress bar and the current step (for example "Extracting text · page 35 of 400"). On other pages a small Imports panel shows the same progress and can be collapsed. Any import can be cancelled; a queued file waits its turn; a file that can't be read shows its error on the tile. Closing the tab mid-import asks for confirmation.
+- **Opening a book** shows its cover, title, the current step (finding the book, loading text, restoring your place) and a progress bar. **Original PDF** mode shows its own steps (loading the PDF engine, reading the file, opening the document, preparing pages), then each page shows a placeholder until it has rendered.
+- **A thin bar along the top of the screen** runs whenever the app is loading something: a page of the app, a book, PDF pages or a summary.
+
 ## Offline use
 
 PageFlow is an installable web app (PWA). After one visit with a connection:
@@ -148,6 +154,8 @@ python3 tests/make_samples.py /tmp/pageflow-samples
 npm run build && npm run preview -- --port 4173 &
 PAGEFLOW_URL=http://localhost:4173/ PAGEFLOW_SAMPLES=/tmp/pageflow-samples python3 tests/e2e.py
 PAGEFLOW_URL=http://localhost:4173/ PAGEFLOW_SAMPLES=/tmp/pageflow-samples python3 tests/e2e_features.py
+
+PAGEFLOW_URL=http://localhost:4173/ PAGEFLOW_SAMPLES=/tmp/pageflow-samples python3 tests/e2e_loading.py
 
 # Offline test: serve dist/ under a subpath, as GitHub Pages does
 mkdir -p /tmp/site && ln -sfn "$PWD/dist" /tmp/site/PDF-Flow && (cd /tmp/site && python3 -m http.server 4174 &)

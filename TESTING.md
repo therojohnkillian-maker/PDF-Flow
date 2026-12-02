@@ -37,6 +37,23 @@ Status legend: ✅ verified by the automated browser test (`tests/e2e.py`, headl
 
 Also covered by the browser test: search with highlighted matches and navigation, sentence highlights that persist, switching between Reading and Original PDF, sleep timer, scanned-PDF detection, and no console errors.
 
+## Loading and progress (`tests/e2e_loading.py`, 24 checks, all passing)
+
+Uses a generated 400-page PDF and Chrome's CPU throttling so progress is visible.
+
+| Check | Status |
+| --- | --- |
+| Placeholder tile with percentage, bar and "page N of 400" appears in the library | ✅ |
+| Percentage rises through many steps; the tile becomes the real book when done | ✅ |
+| Imports panel appears on other pages, keeps advancing and collapses to one bar | ✅ |
+| A second file waits its turn; cancelling stops the import and adds no book | ✅ |
+| A damaged PDF shows its error on the tile, which can be dismissed | ✅ |
+| Opening a book shows its cover, title, step and percentage | ✅ |
+| Top loading bar appears while opening and disappears afterwards | ✅ |
+| Original PDF shows preparation progress and per-page placeholders | ✅ |
+| On a 390 px phone the Imports panel fits the screen and sits above the tab bar | ✅ |
+| No page errors | ✅ |
+
 ## Offline use (`tests/e2e_offline.py`, 17 checks, all passing)
 
 Served from a `/PDF-Flow/` subpath, as on GitHub Pages, with the browser's network switched off after the first visit.

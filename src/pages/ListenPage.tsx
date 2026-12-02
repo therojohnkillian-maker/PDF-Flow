@@ -13,7 +13,8 @@ import { SpeedControl } from '../components/audio/SpeedControl';
 import { SleepTimerControl, useSleepRemaining } from '../components/audio/SleepTimer';
 import { EngineStatus } from '../components/settings/VoicePicker';
 import { Popover } from '../components/audio/Popover';
-import { Spinner } from '../components/audio/icons';
+import { LoadingPanel } from '../components/common/LoadingPanel';
+import { useLoadingTask } from '../services/loading';
 import { VoiceSwitcher } from '../components/audio/VoiceSwitcher';
 import { formatClock } from '../utils/format';
 
@@ -28,13 +29,23 @@ export default function ListenPage() {
   const [content, setContent] = useState<BookContent | null>(null);
   const [missing, setMissing] = useState(false);
   const activeRow = useRef<HTMLButtonElement>(null);
+  const [preview, setPreview] = useState<BookMeta | null>(null);
+  const [opening, setOpening] = useState({ value: 0.05, ceiling: 0.2, label: 'Finding your book' });
+  const ready = !!meta && !!content && p.book?.id === id;
+  useLoadingTask('open-listen', !missing && !ready, opening.value);
 
   useEffect(() => {
     let alive = true;
     (async () => {
-      const [m, c, pos] = await Promise.all([storage.getBook(id), storage.getContent(id), storage.getPosition(id)]);
+      const m = await storage.getBook(id);
       if (!alive) return;
-      if (!m || !c || !m.hasText) return setMissing(true);
+      if (!m || !m.hasText) return setMissing(true);
+      setPreview(m);
+      setOpening({ value: 0.2, ceiling: 0.75, label: 'Loading text' });
+      const [c, pos] = await Promise.all([storage.getContent(id), storage.getPosition(id)]);
+      if (!alive) return;
+      if (!c) return setMissing(true);
+      setOpening({ value: 0.8, ceiling: 0.97, label: 'Preparing the player' });
       setMeta(m);
       setContent(c);
       if (player.getState().book?.id !== id) {
@@ -63,14 +74,7 @@ export default function ListenPage() {
         </div>
       </div>
     );
-  if (!meta || !content || p.book?.id !== id)
-    return (
-      <div className="grid h-full place-items-center text-muted" role="status">
-        <span className="flex items-center gap-2 text-sm">
-          <Spinner /> Preparing player…
-        </span>
-      </div>
-    );
+  if (!meta || !content || p.book?.id !== id) return <LoadingPanel book={preview} label={opening.label} value={opening.value} ceiling={opening.ceiling} />;
 
   const sentenceText = content.chapters[p.chapter]?.blocks[p.block]?.sentences[p.sentence] ?? '';
   const chapterEst = (i: number) => content.chapters[i].blocks.reduce((n, b) => n + b.sentences.join(' ').length, 0) / 14.5 / p.speed;

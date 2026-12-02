@@ -15,7 +15,8 @@ import { TypographyControls } from '../components/reader/TypographyPanel';
 import { SearchPanel, type SearchHit } from '../components/reader/SearchPanel';
 import { BookmarksPanel } from '../components/reader/BookmarksPanel';
 import { PdfViewer } from '../components/pdf/PdfViewer';
-import { Spinner } from '../components/audio/icons';
+import { LoadingPanel } from '../components/common/LoadingPanel';
+import { useLoadingTask } from '../services/loading';
 import { locKey, uid } from '../utils/format';
 import { useToast } from '../components/common/Toast';
 
@@ -87,6 +88,9 @@ export default function ReaderPage() {
   const [meta, setMeta] = useState<BookMeta | null>(null);
   const [content, setContent] = useState<BookContent | null>(null);
   const [blob, setBlob] = useState<Blob | null>(null);
+  // Opening progress: the book's details arrive first (cover, title), then its text.
+  const [preview, setPreview] = useState<BookMeta | null>(null);
+  const [opening, setOpening] = useState({ value: 0.04, ceiling: 0.15, label: 'Finding your book' });
   const [missing, setMissing] = useState(false);
   const [chapter, setChapter] = useState(0);
   const [viewMode, setViewMode] = useState<ViewMode>('reading');
@@ -110,13 +114,23 @@ export default function ReaderPage() {
 
   const narratingThis = p.book?.id === id && (p.status === 'playing' || p.status === 'preparing');
 
+  useLoadingTask('open-book', !missing && (!meta || !content), opening.value);
+
   // ---------- Load ----------
   useEffect(() => {
     let alive = true;
     (async () => {
-      const [m, c, pos, hl] = await Promise.all([storage.getBook(id), storage.getContent(id), storage.getPosition(id), storage.listHighlights(id)]);
+      setOpening({ value: 0.04, ceiling: 0.15, label: 'Finding your book' });
+      const m = await storage.getBook(id);
       if (!alive) return;
-      if (!m || !c) return setMissing(true);
+      if (!m) return setMissing(true);
+      setPreview(m);
+      const size = m.pageCount ? `${m.pageCount} pages` : m.chapterCount ? `${m.chapterCount} chapters` : '';
+      setOpening({ value: 0.18, ceiling: 0.8, label: size ? `Loading text · ${size}` : 'Loading text' });
+      const [c, pos, hl] = await Promise.all([storage.getContent(id), storage.getPosition(id), storage.listHighlights(id)]);
+      if (!alive) return;
+      if (!c) return setMissing(true);
+      setOpening({ value: 0.85, ceiling: 0.97, label: 'Restoring your place' });
       setMeta(m);
       setContent(c);
       setHighlights(new Map(hl.map((h) => [locKey(h.chapter, h.block, h.sentence), { id: h.id, color: h.color ?? 'yellow' }])));
@@ -484,14 +498,7 @@ export default function ReaderPage() {
         </div>
       </div>
     );
-  if (!meta || !content)
-    return (
-      <div className="grid h-full place-items-center text-muted" role="status">
-        <span className="flex items-center gap-2 text-sm">
-          <Spinner /> Opening book…
-        </span>
-      </div>
-    );
+  if (!meta || !content) return <LoadingPanel book={preview} label={opening.label} value={opening.value} ceiling={opening.ceiling} />;
 
   const ch = content.chapters[chapter];
   const isPdf = meta.format === 'pdf';
@@ -614,9 +621,7 @@ export default function ReaderPage() {
             blob ? (
               <PdfViewer blob={blob} initialPage={pdfPage} goTo={pdfGoTo} query={panel === 'search' ? query : ''} onPageChange={onPdfPage} />
             ) : (
-              <div className="grid h-full place-items-center text-muted">
-                <Spinner />
-              </div>
+              <LoadingPanel compact label="Loading the original PDF" value={0.05} ceiling={0.3} />
             )
           ) : (
             <div ref={scrollRef} onScroll={readTopSentence} className="h-full overflow-y-auto scrollbar-thin" tabIndex={-1}>
