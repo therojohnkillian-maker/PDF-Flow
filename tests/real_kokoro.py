@@ -13,6 +13,7 @@ BROWSER = os.environ.get("BROWSER", "chromium")
 DEVICE = os.environ.get("DEVICE", "")
 LOAD_TIMEOUT = int(os.environ.get("LOAD_TIMEOUT", "600"))
 PREVIEW_TIMEOUT = int(os.environ.get("PREVIEW_TIMEOUT", "300"))
+DTYPE = os.environ.get("DTYPE", "")
 REPORT = os.environ.get("REPORT", f"real-kokoro-{BROWSER}{'-' + DEVICE.replace(' ', '') if DEVICE else ''}.json")
 
 PLAY_SPY = """
@@ -37,7 +38,7 @@ with sync_playwright() as p:
     b = bt.launch()
     opts = dict(p.devices[DEVICE]) if DEVICE else {"viewport": {"width": 1280, "height": 900}}
     ctx = b.new_context(service_workers="block", **opts)
-    ctx.add_init_script(PLAY_SPY)
+    ctx.add_init_script(PLAY_SPY + (f"localStorage.setItem('pageflow:kokoroDtype', '{DTYPE}');" if DTYPE else ""))
     page = ctx.new_page()
     page.on("console", lambda m: ev("console", m.text[:300]) if ("kokoro" in m.text.lower() or m.type == "error") else None)
     page.on("pageerror", lambda e: ev("pageerror", str(e)[:300]))
@@ -46,6 +47,8 @@ with sync_playwright() as p:
 
     page.goto(BASE + "#/settings")
     page.wait_for_selector("button:has-text('Load Kokoro voices')", timeout=30000)
+    report["isolated"] = page.evaluate("self.crossOriginIsolated")
+    ev("crossOriginIsolated", report["isolated"])
     report["plan"] = page.evaluate("document.querySelector('[data-kokoro-constrained]')?.dataset.kokoroConstrained || 'none'")
     ev("plan", report["plan"])
     page.click("button:has-text('Load Kokoro voices')")
@@ -87,6 +90,7 @@ with sync_playwright() as p:
             busy = page.evaluate("document.querySelector('[data-preview-busy]')?.innerText || ''")
             if played:
                 report["previewSeconds"] = round(time.time() - start, 1)
+                report["previewModelStep"] = page.evaluate("document.querySelector('[data-kokoro-speed]')?.innerText || ''")
                 ev("preview played", f"{report['previewSeconds']} s")
                 report["ok"] = True
                 break
@@ -107,5 +111,5 @@ with sync_playwright() as p:
 report["totalSeconds"] = round(time.time() - t0, 1)
 with open(REPORT, "w") as f:
     json.dump(report, f, indent=2)
-print(f"\nRESULT {BROWSER} {DEVICE or 'desktop'}: {'OK' if report['ok'] else 'FAILED'} · {report.get('speed') or ''} · preview {report.get('previewSeconds', '-')} s · {report.get('error', '')}")
+print(f"\nRESULT {BROWSER} {DEVICE or 'desktop'} dtype={DTYPE or 'default'} isolated={report.get('isolated')}: {'OK' if report['ok'] else 'FAILED'} · {report.get('speed') or ''} · preview {report.get('previewSeconds', '-')} s · {report.get('error', '')}")
 raise SystemExit(0 if report["ok"] else 1)

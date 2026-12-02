@@ -9,7 +9,7 @@ import { KokoroTTS } from 'kokoro-js';
 const MODEL_ID = 'onnx-community/Kokoro-82M-v1.0-ONNX';
 
 type InMsg =
-  | { type: 'init'; device: 'auto' | 'webgpu' | 'wasm' }
+  | { type: 'init'; device: 'auto' | 'webgpu' | 'wasm'; dtype?: string }
   | { type: 'generate'; id: number; text: string; voice: string }
   | { type: 'cancel' };
 
@@ -33,6 +33,8 @@ async function hasWebGPU(): Promise<boolean> {
 }
 
 // Model sizes: fp32 (WebGPU) is about 326 MB, q8 (WebAssembly) about 92 MB.
+let dtypeOverride: string | undefined;
+
 async function load(device: 'auto' | 'webgpu' | 'wasm') {
   const useGpu = device === 'webgpu' || (device === 'auto' && (await hasWebGPU()));
   const files = new Map<string, { loaded: number; total: number }>();
@@ -49,10 +51,11 @@ async function load(device: 'auto' | 'webgpu' | 'wasm') {
     }
   };
   const attempt = async (backend: 'webgpu' | 'wasm') =>
-    KokoroTTS.from_pretrained(MODEL_ID, { dtype: backend === 'webgpu' ? 'fp32' : 'q8', device: backend, progress_callback });
+    KokoroTTS.from_pretrained(MODEL_ID, { dtype: (dtypeOverride ?? (backend === 'webgpu' ? 'fp32' : 'q8')) as 'q8', device: backend, progress_callback });
 
   let backend: 'webgpu' | 'wasm' = useGpu ? 'webgpu' : 'wasm';
-  log(`Loading model (${backend})`);
+  const iso = (self as unknown as { crossOriginIsolated?: boolean }).crossOriginIsolated;
+  log(`Loading model (${backend}, ${dtypeOverride ?? (backend === 'webgpu' ? 'fp32' : 'q8')}, ${iso ? `multi-threaded, ${navigator.hardwareConcurrency} cores` : 'single-threaded'})`);
   try {
     tts = await attempt(backend);
   } catch (err) {
@@ -116,6 +119,7 @@ self.onmessage = async (e: MessageEvent<InMsg>) => {
   if (msg.type === 'init') {
     if (tts) return;
     try {
+      dtypeOverride = msg.dtype;
       await load(msg.device);
     } catch (err) {
       post({ type: 'error', message: (err as Error)?.message ?? String(err) });

@@ -175,7 +175,9 @@ class KokoroClient {
     }
     this.worker.onmessage = (e) => this.onMessage(e.data);
     this.worker.onerror = (e) => this.fail(e.message || 'The voice engine stopped unexpectedly.');
-    this.worker.postMessage({ type: 'init', device });
+    // Testing hook: force a model format (e.g. 'fp32', 'uint8') to compare speeds.
+    const dtype = ls.get('pageflow:kokoroDtype') || undefined;
+    this.worker.postMessage({ type: 'init', device, dtype });
     this.set({ plan });
     this.arm(20_000, "The voice engine didn't start in this browser. Reload the page and try again.");
     return waiter;
