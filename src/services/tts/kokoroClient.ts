@@ -12,6 +12,10 @@ export interface KokoroState {
   error?: string;
   notice?: string;
   plan?: KokoroPlan;
+  /** Setting up after the download (warm-up generation). */
+  warming?: boolean;
+  /** Seconds of speech generated per second of work on this device (above 1 = faster than real time). */
+  speed?: number;
 }
 
 /**
@@ -196,6 +200,10 @@ class KokoroClient {
         this.arm(180_000, 'The voice model download stopped. Check your connection and try again.');
         this.set({ loaded: msg.loaded as number, total: msg.total as number });
         break;
+      case 'warming':
+        this.arm(180_000, 'Setting up the voice engine took too long on this device.');
+        this.set({ warming: true });
+        break;
       case 'notice':
         this.set({ notice: msg.message as string });
         break;
@@ -213,7 +221,7 @@ class KokoroClient {
           }));
         this.disarm();
         ls.del(MARK);
-        this.set({ status: 'ready', backend: msg.backend as 'webgpu' | 'wasm', voices, notice: undefined });
+        this.set({ status: 'ready', backend: msg.backend as 'webgpu' | 'wasm', voices, notice: undefined, warming: false, speed: (msg.speed as number | undefined) ?? this.state.speed });
         this.readyWaiters.splice(0).forEach((w) => w.resolve());
         break;
       }
@@ -226,6 +234,12 @@ class KokoroClient {
         this.pending.delete(msg.id as number);
         const samples = msg.samples as Float32Array;
         const rate = msg.sampleRate as number;
+        const genMs = msg.genMs as number | undefined;
+        if (genMs && samples.length > rate * 0.5) {
+          const s = samples.length / rate / (genMs / 1000);
+          // Smooth it: one long sentence shouldn't swing the estimate.
+          this.set({ speed: this.state.speed ? this.state.speed * 0.7 + s * 0.3 : s });
+        }
         const blob = encodeWav(samples, rate);
         p.resolve({ url: URL.createObjectURL(blob), duration: samples.length / rate });
         break;

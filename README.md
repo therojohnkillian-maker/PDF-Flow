@@ -71,7 +71,9 @@ Because the summaries quote the book's own sentences, they never invent facts. T
 5. **iPhone and iPad (and devices reporting 4 GB of memory or less) always use WebAssembly with the 92 MB q8 model.** iOS 26 Safari has WebGPU, but the 326 MB fp32 WebGPU model needs more memory than iOS allows a web page, and iOS kills the page ("A problem repeatedly occurred").
 6. **Crash guard.** Before loading, PageFlow writes a marker that it clears when loading finishes, fails, or the page closes normally. If the marker is still there at the next launch, the page was killed mid-load: after a WebGPU load, Kokoro switches to low-memory mode (WebAssembly, 92 MB); after a WebAssembly load, Kokoro is paused on that device and browser voices are used. Either way the app says so at launch and in Settings, and **Try Kokoro again** / **Use automatic again** undo it.
 7. **No silent stalls.** The worker reports that it is running; if it doesn't within 20 seconds, or can't reach Hugging Face within a minute, or a download stops for 3 minutes, PageFlow shows an error with **Try again** instead of "Connecting…" forever. After the download, Settings says it is setting up the voice engine.
-8. If Kokoro can't start (no WebGPU or WebAssembly, the download is blocked, or the device runs out of memory), PageFlow switches to the Web Speech API and says so. In Settings you can choose to show an error instead.
+8. **Warm-up and speed.** After loading, the worker generates one short test sentence. This makes the first real request quicker and measures how fast this device generates speech, shown in Settings as "Speed on this device" (above 1× keeps up with listening). On devices under 1.5×, the player prepares 8 sentences ahead instead of 3.
+9. **Voice previews on iOS.** iOS only lets audio start inside a tap, but generation finishes seconds later. The preview starts a silent clip during the tap so the same audio element may play the voice afterwards, keeps generated clips for instant replay, and cancels a previous preview's queued generation.
+10. If Kokoro can't start (no WebGPU or WebAssembly, the download is blocked, or the device runs out of memory), PageFlow switches to the Web Speech API and says so. In Settings you can choose to show an error instead.
 
 Only voices the active engine actually reports are listed. Kokoro's voices appear after the model loads. Browser voices depend on your device. Most browsers don't report a voice's gender, so PageFlow doesn't guess it.
 
@@ -160,6 +162,7 @@ PAGEFLOW_URL=http://localhost:4173/ PAGEFLOW_SAMPLES=/tmp/pageflow-samples pytho
 
 PAGEFLOW_URL=http://localhost:4173/ PAGEFLOW_SAMPLES=/tmp/pageflow-samples python3 tests/e2e_loading.py
 PAGEFLOW_URL=http://localhost:4173/ PAGEFLOW_SAMPLES=/tmp/pageflow-samples python3 tests/e2e_kokoro_mobile.py
+PAGEFLOW_URL=http://localhost:4173/ python3 tests/e2e_kokoro_preview.py
 
 # Offline test: serve dist/ under a subpath, as GitHub Pages does
 mkdir -p /tmp/site && ln -sfn "$PWD/dist" /tmp/site/PDF-Flow && (cd /tmp/site && python3 -m http.server 4174 &)

@@ -10,6 +10,7 @@ import { ProgressBar } from '../common/ProgressBar';
 import { formatBytes } from '../../utils/format';
 import { Spinner } from '../audio/icons';
 
+const SILENT_WAV = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAACABAAZGF0YQAAAAA=';
 const SAMPLE = 'The wood told you where it wanted to be cut, and a hurried hand would only argue with it.';
 
 export function EngineStatus() {
@@ -29,7 +30,13 @@ export function EngineStatus() {
         <>
           <ProgressBar value={k.total && k.loaded < k.total ? k.loaded / k.total : null} label="Model download" />
           <span className="text-xs text-muted" data-kokoro-stage>
-            {!k.total ? 'Connecting…' : k.loaded < k.total ? `${formatBytes(k.loaded)} of ${formatBytes(k.total)}` : 'Downloaded. Setting up the voice engine (this can take a minute on a phone)…'}
+            {k.warming
+              ? 'Warming up the voice engine with a test sentence (up to a minute on a phone)…'
+              : !k.total
+                ? 'Connecting…'
+                : k.loaded < k.total
+                  ? `${formatBytes(k.loaded)} of ${formatBytes(k.total)}`
+                  : 'Downloaded. Setting up the voice engine (this can take a minute on a phone)…'}
           </span>
         </>
       )}
@@ -37,6 +44,11 @@ export function EngineStatus() {
         {k.backend && (
           <span>
             Backend <b className="font-semibold text-ink">{k.backend === 'webgpu' ? 'WebGPU' : 'WebAssembly'}</b>
+          </span>
+        )}
+        {k.speed !== undefined && (
+          <span data-kokoro-speed title="Seconds of speech generated per second of work. Above 1× keeps up with listening.">
+            Speed on this device <b className={`font-semibold ${k.speed >= 1 ? 'text-ink' : 'text-danger'}`}>{k.speed.toFixed(1)}× real time</b>
           </span>
         )}
         <span>
@@ -78,7 +90,19 @@ export function VoicePicker() {
   const [accent, setAccent] = useState('all');
   const [previewing, setPreviewing] = useState<string | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
+  const [previewSecs, setPreviewSecs] = useState(0);
+  const [previewMsg, setPreviewMsg] = useState<string | null>(null);
   const audio = useRef<HTMLAudioElement | null>(null);
+  // Clips already generated in this visit, so a second tap plays at once (and inside the tap, which iOS needs).
+  const clips = useRef(new Map<string, string>());
+  const previewToken = useRef(0);
+
+  useEffect(() => {
+    if (!previewBusy) return;
+    setPreviewSecs(0);
+    const t = setInterval(() => setPreviewSecs((s) => s + 1), 1000);
+    return () => clearInterval(t);
+  }, [previewBusy]);
   const webStop = useRef<(() => void) | null>(null);
 
   useEffect(() => {
@@ -92,9 +116,11 @@ export function VoicePicker() {
   const selectedId = showKokoro ? settings.kokoroVoice : settings.webVoiceURI;
 
   const stopPreview = () => {
+    previewToken.current++;
     audio.current?.pause();
     webStop.current?.();
     setPreviewing(null);
+    setPreviewBusy(false);
   };
   useEffect(() => stopPreview, []);
 
@@ -104,18 +130,47 @@ export function VoicePicker() {
     if (player.getState().status === 'playing') player.pause();
     setPreviewing(v.id);
     if (v.engine === 'kokoro') {
+      const token = ++previewToken.current;
+      setPreviewMsg(null);
+      // iOS only lets audio start inside a tap. Start (silently) now, while we are still in the tap,
+      // so the same element may play the voice when it is ready a few seconds later.
+      const el = (audio.current = audio.current ?? new Audio());
+      const onEnded = () => setPreviewing((cur) => (cur === v.id ? null : cur));
+      const ready = clips.current.get(v.id);
+      // The silent unlock clip ends at once; only the real clip's end should finish the preview.
+      el.onended = ready ? onEnded : null;
+      el.src = ready ?? SILENT_WAV;
+      el.playbackRate = settings.speed;
+      const unlocked = el.play().catch((e: Error) => e);
+      if (ready) {
+        const r = await unlocked;
+        if (r instanceof Error) setPreviewing(null);
+        return;
+      }
+      // Only the newest preview should be generated.
+      kokoro.cancelQueued();
       try {
         setPreviewBusy(true);
         const a = await kokoro.generate(SAMPLE, v.id);
+        clips.current.set(v.id, a.url);
+        if (token !== previewToken.current) return;
         setPreviewBusy(false);
-        audio.current = audio.current ?? new Audio();
-        audio.current.src = a.url;
-        audio.current.playbackRate = settings.speed;
-        audio.current.onended = () => setPreviewing(null);
-        await audio.current.play();
-      } catch {
+        await unlocked;
+        el.src = a.url;
+        el.onended = onEnded;
+        el.playbackRate = settings.speed;
+        try {
+          await el.play();
+        } catch {
+          setPreviewing(null);
+          setPreviewMsg(`The ${v.name} preview is ready. Tap play again to hear it.`);
+        }
+      } catch (e) {
+        if (token !== previewToken.current) return;
         setPreviewBusy(false);
         setPreviewing(null);
+        const m = (e as Error).message;
+        if (m !== 'cancelled') setPreviewMsg(`Couldn't generate the preview: ${m}`);
       }
     } else {
       const h = speakWeb(SAMPLE, { voiceURI: v.id, rate: settings.speed, volume: settings.volume });
@@ -229,11 +284,19 @@ export function VoicePicker() {
               </select>
             )}
             {previewBusy && (
-              <span className="flex items-center gap-1.5 text-xs text-muted">
-                <Spinner size={12} /> Generating preview…
+              <span className="flex items-center gap-1.5 text-xs text-muted" data-preview-busy>
+                <Spinner size={12} /> Generating preview… {previewSecs > 1 ? `${previewSecs} s` : ''}
               </span>
             )}
           </div>
+          {previewBusy && previewSecs >= 15 && (
+            <p className="text-xs leading-relaxed text-muted">Still working. The first preview on a phone can take up to a minute; later ones are quicker.</p>
+          )}
+          {previewMsg && !previewBusy && (
+            <p className="text-xs leading-relaxed text-ink" role="status" data-preview-msg>
+              {previewMsg}
+            </p>
+          )}
           {!showKokoro && webVoices.some((v) => v.gender === 'Unknown') && gender !== 'all' && <p className="text-xs text-muted">Most browsers don't report a voice's gender, so some voices only appear under All voices.</p>}
           <div className="max-h-[340px] overflow-y-auto rounded-xl border border-line scrollbar-thin" role="radiogroup" aria-label="Voices">
             {filtered.length === 0 && <p className="p-4 text-sm text-muted">No voices match these filters.</p>}

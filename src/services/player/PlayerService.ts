@@ -446,7 +446,11 @@ class PlayerService {
 
   private prefetch() {
     const start = this.state.unitIndex + 1;
-    for (let i = start; i < Math.min(start + PREFETCH, this.units.length); i++) void this.getAudio(this.state.chapter, this.units[i]).catch(() => undefined);
+    // On devices that generate speech slower than real time (phones on WebAssembly), prepare further ahead
+    // so pauses between sentences are rarer.
+    const speed = kokoro.getState().speed;
+    const depth = speed !== undefined && speed < 1.5 ? 8 : PREFETCH;
+    for (let i = start; i < Math.min(start + depth, this.units.length); i++) void this.getAudio(this.state.chapter, this.units[i]).catch(() => undefined);
   }
 
   private async playKokoro(token: number, offset = 0): Promise<void> {

@@ -54,6 +54,21 @@ Uses a generated 400-page PDF and Chrome's CPU throttling so progress is visible
 | On a 390 px phone the Imports panel fits the screen and sits above the tab bar | ✅ |
 | No page errors | ✅ |
 
+## Voice previews on iPhone (`tests/e2e_kokoro_preview.py`, 13 checks, all passing)
+
+Emulates the iOS rule that audio may only start inside a tap (or on an element started inside one), with a stand-in Kokoro worker that takes 6 s per clip, like a phone. The previous preview code was silently blocked under this rule (0 clips played); the current code plays.
+
+| Check | Status |
+| --- | --- |
+| Loading shows the warm-up step, then "Speed on this device" | ✅ |
+| Preview shows a seconds counter while generating | ✅ |
+| The voice plays after generation, under the iOS audio rule | ✅ |
+| Replaying a voice reuses its clip and plays at once | ✅ |
+| Switching voices quickly doesn't pile up generations; only the newest plays | ✅ |
+| The row shows Stop while playing and returns to Play at the end | ✅ |
+| A failed generation shows its error and stops the spinner | ✅ |
+| No page errors | ✅ |
+
 ## Kokoro on iPhone (`tests/e2e_kokoro_mobile.py`, 22 checks, all passing)
 
 Chrome with an iPhone 13 profile (iOS 26 Safari user agent, 390 px, touch) and WebGPU reported as available. The Kokoro worker is replaced by a stand-in that records how it was started and fails like a blocked download, because Hugging Face is unreachable from the build environment.

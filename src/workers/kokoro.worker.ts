@@ -59,7 +59,19 @@ async function load(device: 'auto' | 'webgpu' | 'wasm') {
     } else throw err;
   }
   const voices = Object.entries(tts.voices).map(([id, v]) => ({ id, ...(v as Record<string, string>) }));
-  post({ type: 'ready', backend, voices });
+  // Warm up: the first generation compiles and initialises everything, which is slow on phones.
+  // Doing it here makes the first preview or sentence quicker, and measures this device's speed.
+  post({ type: 'warming' });
+  let speed: number | undefined;
+  try {
+    const t0 = performance.now();
+    const warm = await tts.generate('Hello there.', { voice: 'af_heart' as never, speed: 1 });
+    const sec = (warm.audio as Float32Array).length / warm.sampling_rate;
+    speed = sec / Math.max(0.001, (performance.now() - t0) / 1000);
+  } catch {
+    /* a failed warm-up is not fatal; real requests report their own errors */
+  }
+  post({ type: 'ready', backend, voices, speed });
 }
 
 async function pump() {
@@ -68,9 +80,11 @@ async function pump() {
   if (!job) return;
   busy = true;
   try {
+    const t0 = performance.now();
     const audio = await tts.generate(job.text, { voice: job.voice as never, speed: 1 });
     const samples = audio.audio as Float32Array;
-    post({ type: 'audio', id: job.id, samples, sampleRate: audio.sampling_rate }, [samples.buffer]);
+    const genMs = performance.now() - t0;
+    post({ type: 'audio', id: job.id, samples, sampleRate: audio.sampling_rate, genMs }, [samples.buffer]);
   } catch (err) {
     post({ type: 'genError', id: job.id, message: (err as Error)?.message ?? String(err) });
   } finally {
