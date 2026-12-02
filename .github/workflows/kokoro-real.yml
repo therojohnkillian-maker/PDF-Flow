@@ -1,0 +1,54 @@
+name: Real Kokoro (Chrome and WebKit)
+
+# Downloads the real Kokoro model and generates speech, in Chrome and in WebKit (Safari's engine)
+# with an iPhone 13 profile. Informational: it depends on Hugging Face and doesn't gate deploys.
+on:
+  push:
+    branches: ['release/**']
+  workflow_dispatch:
+
+jobs:
+  real:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { browser: webkit, device: 'iPhone 13' }
+          - { browser: chromium, device: 'iPhone 13' }
+          - { browser: chromium, device: '' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install
+        run: |
+          npm ci --ignore-scripts
+          pip install playwright==1.63.0
+          python -m playwright install --with-deps ${{ matrix.browser }}
+      - run: npm run build
+        env:
+          VITE_BASE: ./
+      - name: Real model test
+        run: |
+          npx vite preview --port 4173 --strictPort >/tmp/preview.log 2>&1 &
+          for i in $(seq 1 30); do curl -s -o /dev/null http://localhost:4173/ && break; sleep 1; done
+          python tests/real_kokoro.py
+        env:
+          PAGEFLOW_URL: http://localhost:4173/
+          BROWSER: ${{ matrix.browser }}
+          DEVICE: ${{ matrix.device }}
+          REPORT: report.json
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-kokoro-${{ matrix.browser }}-${{ matrix.device == '' && 'desktop' || 'iphone13' }}
+          path: report.json
+          if-no-files-found: ignore

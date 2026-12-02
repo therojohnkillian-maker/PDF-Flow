@@ -14,6 +14,8 @@ export interface KokoroState {
   plan?: KokoroPlan;
   /** Setting up after the download (warm-up generation). */
   warming?: boolean;
+  /** The engine's latest step, e.g. "Running the model", with seconds since it started. */
+  step?: string;
   /** Seconds of speech generated per second of work on this device (above 1 = faster than real time). */
   speed?: number;
 }
@@ -192,6 +194,10 @@ class KokoroClient {
 
   private onMessage(msg: { type: string; [k: string]: unknown }) {
     switch (msg.type) {
+      case 'log':
+        console.info(`[kokoro ${msg.at}s] ${msg.step}`);
+        this.set({ step: `${msg.step} · ${msg.at} s` });
+        break;
       case 'alive':
         this.arm(60_000, "Couldn't reach the voice model server (huggingface.co). Check your connection and try again.");
         break;

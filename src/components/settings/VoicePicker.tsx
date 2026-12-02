@@ -29,6 +29,11 @@ export function EngineStatus() {
       {k.status === 'loading' && (
         <>
           <ProgressBar value={k.total && k.loaded < k.total ? k.loaded / k.total : null} label="Model download" />
+          {k.step && (
+            <span className="text-[11px] text-muted" data-kokoro-step>
+              Step: {k.step}
+            </span>
+          )}
           <span className="text-xs text-muted" data-kokoro-stage>
             {k.warming
               ? 'Warming up the voice engine with a test sentence (up to a minute on a phone)…'

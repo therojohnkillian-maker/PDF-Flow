@@ -18,6 +18,9 @@ let queue: { id: number; text: string; voice: string }[] = [];
 let busy = false;
 
 const post = (msg: unknown, transfer: Transferable[] = []) => (self as unknown as Worker).postMessage(msg, transfer);
+const T0 = performance.now();
+/** Step-by-step progress, shown in Settings and logged, so a stall can be located. */
+const log = (step: string) => post({ type: 'log', step, at: Math.round((performance.now() - T0) / 100) / 10 });
 
 async function hasWebGPU(): Promise<boolean> {
   try {
@@ -49,6 +52,7 @@ async function load(device: 'auto' | 'webgpu' | 'wasm') {
     KokoroTTS.from_pretrained(MODEL_ID, { dtype: backend === 'webgpu' ? 'fp32' : 'q8', device: backend, progress_callback });
 
   let backend: 'webgpu' | 'wasm' = useGpu ? 'webgpu' : 'wasm';
+  log(`Loading model (${backend})`);
   try {
     tts = await attempt(backend);
   } catch (err) {
@@ -58,6 +62,17 @@ async function load(device: 'auto' | 'webgpu' | 'wasm') {
       tts = await attempt('wasm');
     } else throw err;
   }
+  log('Model loaded');
+  // Time the model step separately from text-to-phoneme conversion.
+  const t = tts as unknown as { generate_from_ids: (...a: unknown[]) => Promise<unknown> };
+  const run = t.generate_from_ids.bind(tts);
+  t.generate_from_ids = async (...a: unknown[]) => {
+    const s = performance.now();
+    log('Running the model');
+    const r = await run(...a);
+    log(`Model ran in ${((performance.now() - s) / 1000).toFixed(1)} s`);
+    return r;
+  };
   const voices = Object.entries(tts.voices).map(([id, v]) => ({ id, ...(v as Record<string, string>) }));
   // Warm up: the first generation compiles and initialises everything, which is slow on phones.
   // Doing it here makes the first preview or sentence quicker, and measures this device's speed.
@@ -65,11 +80,14 @@ async function load(device: 'auto' | 'webgpu' | 'wasm') {
   let speed: number | undefined;
   try {
     const t0 = performance.now();
+    log('Warm-up: preparing text and voice');
     const warm = await tts.generate('Hello there.', { voice: 'af_heart' as never, speed: 1 });
+    log('Warm-up done');
     const sec = (warm.audio as Float32Array).length / warm.sampling_rate;
     speed = sec / Math.max(0.001, (performance.now() - t0) / 1000);
-  } catch {
-    /* a failed warm-up is not fatal; real requests report their own errors */
+  } catch (err) {
+    // A failed warm-up is not fatal; real requests report their own errors.
+    log(`Warm-up failed: ${(err as Error)?.message ?? err}`);
   }
   post({ type: 'ready', backend, voices, speed });
 }
