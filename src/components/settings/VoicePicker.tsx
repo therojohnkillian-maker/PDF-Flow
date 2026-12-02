@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { VoiceInfo } from '../../types';
 import { useSettings } from '../../hooks/useSettings';
 import { useKokoro, usePlayer } from '../../hooks/useStores';
-import { kokoro, kokoroBlocked, kokoroPlan, resetKokoroSafety } from '../../services/tts/kokoroClient';
+import { isAppleMobile, kokoro, kokoroBlocked, kokoroPlan, resetKokoroSafety } from '../../services/tts/kokoroClient';
 import { listWebVoices, speakWeb, webSpeechSupported } from '../../services/tts/webSpeech';
 import { player } from '../../services/player/PlayerService';
 import { ProgressBar } from '../common/ProgressBar';
@@ -13,8 +13,21 @@ import { Spinner } from '../audio/icons';
 const SILENT_WAV = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAACABAAZGF0YQAAAAA=';
 const SAMPLE = 'The wood told you where it wanted to be cut, and a hurried hand would only argue with it.';
 
+/** Seconds since `since`, updated every second while `active`. */
+function useSecondsSince(since: number | undefined, active: boolean) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!active) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [active]);
+  return since ? Math.max(0, Math.round((now - since) / 1000)) : 0;
+}
+
 export function EngineStatus() {
   const k = useKokoro();
+  const busy = k.status === 'loading' || !!k.warming;
+  const stepSecs = useSecondsSince(k.stepAt, busy);
   const p = usePlayer();
   const dot = k.status === 'ready' ? 'bg-[#5E8F6E]' : k.status === 'error' ? 'bg-danger' : k.status === 'loading' ? 'bg-[#B98A3E]' : 'bg-muted';
   return (
@@ -31,7 +44,7 @@ export function EngineStatus() {
           <ProgressBar value={k.total && k.loaded < k.total ? k.loaded / k.total : null} label="Model download" />
           {k.step && (
             <span className="text-[11px] text-muted" data-kokoro-step>
-              Step: {k.step}
+              Step: {k.step} · {stepSecs} s
             </span>
           )}
           <span className="text-xs text-muted" data-kokoro-stage>
@@ -49,6 +62,11 @@ export function EngineStatus() {
         {k.backend && (
           <span>
             Backend <b className="font-semibold text-ink">{k.backend === 'webgpu' ? 'WebGPU' : 'WebAssembly'}</b>
+          </span>
+        )}
+        {k.warming && k.speed === undefined && (
+          <span data-kokoro-measuring>
+            Speed on this device <b className="font-semibold text-ink">measuring… {stepSecs} s</b>
           </span>
         )}
         {k.speed !== undefined && (
@@ -238,6 +256,20 @@ export function VoicePicker() {
               Use automatic again
             </button>
           )}
+        </div>
+      )}
+      {showKokoro && k.speed !== undefined && k.speed < 1 && (
+        <div className="rounded-xl border border-line bg-surface p-3 text-xs leading-relaxed" role="note" data-kokoro-slow>
+          <p className="font-semibold text-ink">Kokoro is slower than real time on this device ({k.speed.toFixed(1)}×).</p>
+          <p className="mt-1 text-muted">
+            It works, but narration will pause while each sentence is prepared.
+            {isAppleMobile()
+              ? ' For uninterrupted listening, choose Browser voices and pick a Premium or Enhanced voice. They sound natural, start instantly and work offline. To add them on iPhone: Settings › Accessibility › Spoken Content (Read & Speak on newer iOS) › Voices › English.'
+              : ' For uninterrupted listening, choose Browser voices, or use Kokoro on a computer with WebGPU.'}
+          </p>
+          <button className="btn-soft mt-2" onClick={() => update({ engine: 'webspeech' })}>
+            Use browser voices
+          </button>
         </div>
       )}
       {showKokoro && !plan.constrained && (

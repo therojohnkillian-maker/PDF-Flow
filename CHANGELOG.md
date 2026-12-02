@@ -2,8 +2,12 @@
 
 Each version lives on its own branch, `release/vX.Y.Z`. Restore any version by deploying its branch (see RELEASING.md).
 
-## 1.4.0 (in progress, `release/v1.4.0`)
-- Kokoro reports each loading and generation step ("Step: Running the model · 41 s") in Settings, to locate stalls on phones.
+## 1.4.0 (`release/v1.4.0`)
+- Finding: the real model works in WebKit (Safari's engine) but WebAssembly runs at about 0.3–0.6× real time on every model format, single- or multi-threaded (benchmark on GitHub Actions). The iPhone wasn't hanging; it was slow.
+- Voices are listed as soon as the model loads; the speed test runs in the background ("measuring… 12 s").
+- Each step shows a live seconds counter ("Step: Running the model · 41 s").
+- On devices slower than real time, Settings says so and offers a one-tap switch to browser voices; on iPhone it explains how to add Premium/Enhanced voices.
+- Browser voices: Premium and Enhanced voices are labelled and listed first.
 - Real-model test on GitHub Actions in Chrome and WebKit (Safari's engine) with an iPhone 13 profile.
 - Every release branch and pull request runs the full browser test suite; the live site deploys only from `main` after the suite passes.
 

@@ -50,11 +50,12 @@ window.Worker = function (url, opts) {
         send({ type: 'alive' });
         setTimeout(() => send({ type: 'progress', loaded: 50, total: 100 }), 100);
         setTimeout(() => send({ type: 'progress', loaded: 100, total: 100 }), 200);
-        setTimeout(() => send({ type: 'warming' }), 300);
-        setTimeout(() => send({ type: 'ready', backend: 'wasm', speed: 1.2, voices: [
+        setTimeout(() => send({ type: 'ready', backend: 'wasm', voices: [
           { id: 'af_heart', name: 'Heart', language: 'en-us', gender: 'Female', overallGrade: 'A' },
           { id: 'af_alloy', name: 'Alloy', language: 'en-us', gender: 'Female', overallGrade: 'C' },
-          { id: 'am_adam', name: 'Adam', language: 'en-us', gender: 'Male', overallGrade: 'F+' } ] }), 1500);
+          { id: 'am_adam', name: 'Adam', language: 'en-us', gender: 'Male', overallGrade: 'F+' } ] }), 300);
+        setTimeout(() => { send({ type: 'warming' }); send({ type: 'log', step: 'Measuring speed with a test sentence', at: 1 }); }, 350);
+        setTimeout(() => send({ type: 'speed', speed: window.__speed || 1.2 }), 2500);
       } else if (msg.type === 'generate') { queue.push(msg); pump(); }
       else if (msg.type === 'cancel') { queue.length = 0; }
     } };
@@ -77,8 +78,9 @@ with sync_playwright() as p:
 
     # Loading shows the warm-up step, then the device speed.
     page.click("button:has-text('Load Kokoro voices')")
-    page.wait_for_selector("text=Warming up the voice engine", timeout=5000)
-    check("loading shows the warm-up step", True)
+    page.wait_for_selector("button[aria-label='Preview Heart']", timeout=5000)
+    page.wait_for_selector("[data-kokoro-measuring]", timeout=3000)
+    check("voices are listed while the speed test is still running", page.locator("[data-kokoro-speed]").count() == 0)
     page.wait_for_selector("[data-kokoro-speed]", timeout=10000)
     check("Settings shows this device's speed", "1.2× real time" in page.inner_text("[data-kokoro-speed]"), page.inner_text("[data-kokoro-speed]"))
 
@@ -126,6 +128,30 @@ with sync_playwright() as p:
     msg = page.inner_text("[data-preview-msg]")
     check("a failed preview shows its error", "Couldn't generate the preview" in msg, msg)
     check("the spinner stops after a failure", page.locator("[data-preview-busy]").count() == 0)
+
+    # Slow device: plain advice and a one-tap switch to browser voices; Premium voices listed first.
+    sctx = b.new_context(service_workers="block", user_agent=IPHONE_UA, viewport={"width": 390, "height": 664}, is_mobile=True, has_touch=True)
+    sctx.add_init_script(IOS_AUDIO + FAKE_KOKORO + "window.__speed = 0.4;" + '''
+      const vs = [{voiceURI:'v-basic', name:'Samantha', lang:'en-US', localService:true},
+                  {voiceURI:'v-enh', name:'Daniel (Enhanced)', lang:'en-GB', localService:true},
+                  {voiceURI:'v-prem', name:'Ava (Premium)', lang:'en-US', localService:true}];
+      Object.defineProperty(window, 'speechSynthesis', { value: { getVoices: () => vs, speak() {}, cancel() {}, pause() {}, resume() {}, addEventListener() {}, removeEventListener() {} }, configurable: true });
+      window.SpeechSynthesisUtterance = class { constructor(t) { this.text = t; } };''')
+    sp = sctx.new_page()
+    sp.on("pageerror", lambda e: errors.append(str(e)))
+    sp.goto(BASE + "#/settings")
+    sp.click("button:has-text('Load Kokoro voices')")
+    sp.wait_for_selector("[data-kokoro-slow]", timeout=10000)
+    slow = sp.inner_text("[data-kokoro-slow]")
+    check("slow device: says Kokoro is slower than real time", "slower than real time" in slow and "0.4×" in slow)
+    check("slow device on iPhone: explains Premium/Enhanced voices", "Premium or Enhanced" in slow and "Spoken Content" in slow)
+    sp.locator("[data-kokoro-slow]").scroll_into_view_if_needed()
+    sp.screenshot(path=SHOTS + "p2-slow-device.png")
+    sp.click("[data-kokoro-slow] button:has-text('Use browser voices')")
+    sp.wait_for_selector("div[role=radiogroup][aria-label='Voices'] >> text=Ava", timeout=5000)
+    rows = sp.locator("div[role=radiogroup][aria-label='Voices'] > div").all_inner_texts()
+    check("browser voices: Premium first, then Enhanced", len(rows) >= 3 and "Ava" in rows[0] and "Premium" in rows[0] and "Daniel" in rows[1] and "Enhanced" in rows[1], [r.replace(chr(10), ' ')[:40] for r in rows[:3]])
+    sctx.close()
 
     check("no page errors", not errors, errors[:3])
     b.close()

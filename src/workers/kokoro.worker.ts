@@ -77,22 +77,26 @@ async function load(device: 'auto' | 'webgpu' | 'wasm') {
     return r;
   };
   const voices = Object.entries(tts.voices).map(([id, v]) => ({ id, ...(v as Record<string, string>) }));
-  // Warm up: the first generation compiles and initialises everything, which is slow on phones.
-  // Doing it here makes the first preview or sentence quicker, and measures this device's speed.
+  // Voices are usable now. The warm-up (first generation initialises everything, slow on phones) and
+  // speed measurement run in the background; real requests queue behind it.
+  post({ type: 'ready', backend, voices });
+  busy = true;
   post({ type: 'warming' });
   let speed: number | undefined;
   try {
     const t0 = performance.now();
-    log('Warm-up: preparing text and voice');
-    const warm = await tts.generate('Hello there.', { voice: 'af_heart' as never, speed: 1 });
-    log('Warm-up done');
+    log('Measuring speed with a test sentence');
+    const warm = await tts.generate('Hello there, this is a short test.', { voice: 'af_heart' as never, speed: 1 });
     const sec = (warm.audio as Float32Array).length / warm.sampling_rate;
     speed = sec / Math.max(0.001, (performance.now() - t0) / 1000);
+    log('Speed measured');
   } catch (err) {
-    // A failed warm-up is not fatal; real requests report their own errors.
-    log(`Warm-up failed: ${(err as Error)?.message ?? err}`);
+    log(`Speed test failed: ${(err as Error)?.message ?? err}`);
+  } finally {
+    busy = false;
+    post({ type: 'speed', speed });
+    void pump();
   }
-  post({ type: 'ready', backend, voices, speed });
 }
 
 async function pump() {

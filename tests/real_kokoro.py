@@ -72,8 +72,13 @@ with sync_playwright() as p:
             report["error"] = state["error"]
             break
         if state["ready"]:
-            report["speed"] = state["speed"]
-            ev("ready", state["speed"])
+            ev("ready", "voices listed")
+            try:
+                page.wait_for_selector("[data-kokoro-speed]", timeout=180000)
+                report["speed"] = page.inner_text("[data-kokoro-speed]")
+            except Exception:
+                report["speed"] = "speed test did not finish in 180 s"
+            ev("speed", report["speed"])
             break
         time.sleep(2)
     else:
