@@ -1,7 +1,10 @@
 name: Kokoro speed benchmark
 
 # Compares model formats and single- vs multi-threaded WebAssembly in WebKit (iPhone 13 profile) and Chrome.
+# Runs when a bench/** branch is pushed (or by hand once this file is on main).
 on:
+  push:
+    branches: ['bench/**']
   workflow_dispatch:
 
 jobs:
