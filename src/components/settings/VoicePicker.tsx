@@ -11,7 +11,8 @@ import { formatBytes } from '../../utils/format';
 import { Spinner } from '../audio/icons';
 
 const SILENT_WAV = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAACABAAZGF0YQAAAAA=';
-const SAMPLE = 'The wood told you where it wanted to be cut, and a hurried hand would only argue with it.';
+// Short, so a preview is quick even on a phone that generates speech slower than real time.
+const sample = (name: string) => `Hi, I'm ${name}. This is how I'll sound reading your book.`;
 
 /** Seconds since `since`, updated every second while `active`. */
 function useSecondsSince(since: number | undefined, active: boolean) {
@@ -177,7 +178,7 @@ export function VoicePicker() {
       kokoro.cancelQueued();
       try {
         setPreviewBusy(true);
-        const a = await kokoro.generate(SAMPLE, v.id);
+        const a = await kokoro.generate(sample(v.name), v.id);
         clips.current.set(v.id, a.url);
         if (token !== previewToken.current) return;
         setPreviewBusy(false);
@@ -199,7 +200,7 @@ export function VoicePicker() {
         if (m !== 'cancelled') setPreviewMsg(`Couldn't generate the preview: ${m}`);
       }
     } else {
-      const h = speakWeb(SAMPLE, { voiceURI: v.id, rate: settings.speed, volume: settings.volume });
+      const h = speakWeb(sample(v.name.split(/[(,]/)[0].trim()), { voiceURI: v.id, rate: settings.speed, volume: settings.volume });
       webStop.current = h.cancel;
       h.done.finally(() => setPreviewing((cur) => (cur === v.id ? null : cur)));
     }
@@ -291,7 +292,7 @@ export function VoicePicker() {
         </p>
       )}
 
-      {showKokoro && k.status !== 'ready' ? (
+      {showKokoro && k.status !== 'ready' && !k.restarting ? (
         <div className="flex flex-col items-start gap-3 rounded-xl border border-dashed border-line p-4 text-[13px] text-muted">
           {blocked || k.notice ? (
             <p className="leading-relaxed text-ink" role="alert">{k.notice ?? 'Kokoro closed PageFlow last time it loaded on this device, most likely because it ran out of memory. Browser voices are used instead.'}</p>
@@ -325,12 +326,16 @@ export function VoicePicker() {
             )}
             {previewBusy && (
               <span className="flex items-center gap-1.5 text-xs text-muted" data-preview-busy>
-                <Spinner size={12} /> Generating preview… {previewSecs > 1 ? `${previewSecs} s` : ''}
+                <Spinner size={12} /> {k.restarting ? 'Restarting Kokoro…' : 'Generating preview…'} {previewSecs > 1 ? `${previewSecs} s` : ''}
               </span>
             )}
           </div>
-          {previewBusy && previewSecs >= 15 && (
-            <p className="text-xs leading-relaxed text-muted">Still working. The first preview on a phone can take up to a minute; later ones are quicker.</p>
+          {previewBusy && (k.restarting || previewSecs >= 15) && (
+            <p className="text-xs leading-relaxed text-muted" data-preview-hint>
+              {k.restarting
+                ? 'Kokoro stopped responding (this can happen after the app has been in the background), so PageFlow is restarting it from the saved model. Your preview will play when it is ready.'
+                : 'Still working. On a phone a preview usually takes 10 to 20 seconds. If Kokoro has stopped responding, PageFlow restarts it automatically.'}
+            </p>
           )}
           {previewMsg && !previewBusy && (
             <p className="text-xs leading-relaxed text-ink" role="status" data-preview-msg>

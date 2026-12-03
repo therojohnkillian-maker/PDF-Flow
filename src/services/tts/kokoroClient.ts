@@ -20,6 +20,19 @@ export interface KokoroState {
   stepAt?: number;
   /** Seconds of speech generated per second of work on this device (above 1 = faster than real time). */
   speed?: number;
+  /** When the engine was last restarted after it stopped answering (Date.now()). */
+  restarted?: number;
+  /** Restarting now, after the engine stopped answering. */
+  restarting?: boolean;
+}
+
+interface Job {
+  resolve: (a: GeneratedAudio) => void;
+  reject: (e: Error) => void;
+  text: string;
+  voice: string;
+  /** Restarts this job has already been through. */
+  tries: number;
 }
 
 /**
@@ -96,7 +109,13 @@ class KokoroClient {
   private state: KokoroState = { status: 'idle', loaded: 0, total: 0, voices: [] };
   private listeners = new Set<() => void>();
   private nextId = 1;
-  private pending = new Map<number, { resolve: (a: GeneratedAudio) => void; reject: (e: Error) => void }>();
+  private pending = new Map<number, Job>();
+  private genTimer: ReturnType<typeof setTimeout> | null = null;
+  /** True while the worker is being restarted after it stopped answering. Jobs wait and are re-sent. */
+  private restarting = false;
+  private restarts: number[] = [];
+  private lastChoice: DeviceChoice = 'auto';
+  private hiddenAt = 0;
   private readyWaiters: { resolve: () => void; reject: (e: Error) => void }[] = [];
   private watchdog: ReturnType<typeof setTimeout> | null = null;
 
@@ -134,6 +153,12 @@ class KokoroClient {
     if (typeof window !== 'undefined') {
       // A normal close or reload is not a crash.
       window.addEventListener('pagehide', () => ls.del(MARK));
+      // iOS can stop a home-screen app's worker while the app is in the background. When the app comes back
+      // after a while, check the worker still answers, and restart it quietly if not.
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') this.hiddenAt = Date.now();
+        else if (this.hiddenAt && Date.now() - this.hiddenAt > 60_000) this.checkAlive();
+      });
     }
   }
 
@@ -161,6 +186,7 @@ class KokoroClient {
       }
       ls.del(BLOCKED);
     }
+    this.lastChoice = choice;
     const plan = kokoroPlan(choice);
     const device = plan.device;
     ls.set(MARK, JSON.stringify({ at: Date.now(), device }));
@@ -188,7 +214,9 @@ class KokoroClient {
   private fail(message: string) {
     this.disarm();
     ls.del(MARK);
-    this.set({ status: 'error', error: message });
+    this.clearGenTimer();
+    this.restarting = false;
+    this.set({ status: 'error', error: message, step: undefined, restarting: false });
     this.readyWaiters.splice(0).forEach((w) => w.reject(new Error(message)));
     this.pending.forEach((p) => p.reject(new Error(message)));
     this.pending.clear();
@@ -233,17 +261,28 @@ class KokoroClient {
           }));
         this.disarm();
         ls.del(MARK);
-        this.set({ status: 'ready', backend: msg.backend as 'webgpu' | 'wasm', voices, notice: undefined });
+        const wasRestart = this.restarting;
+        this.restarting = false;
+        this.set({ status: 'ready', backend: msg.backend as 'webgpu' | 'wasm', voices, notice: undefined, restarting: false, restarted: wasRestart ? Date.now() : this.state.restarted });
         this.readyWaiters.splice(0).forEach((w) => w.resolve());
+        // Jobs that were waiting while the engine restarted go to the new worker.
+        this.pending.forEach((job, id) => this.worker!.postMessage({ type: 'generate', id, text: job.text, voice: job.voice }));
+        this.armGen();
         break;
       }
       case 'error':
         this.fail(String(msg.message));
         break;
+      case 'pong':
+        this.pongWaiter?.();
+        break;
       case 'audio': {
         const p = this.pending.get(msg.id as number);
+        // Any answer means the worker is alive: restart the timer for the next job.
+        this.armGen();
         if (!p) break;
         this.pending.delete(msg.id as number);
+        if (!this.pending.size) this.clearGenTimer();
         const samples = msg.samples as Float32Array;
         const rate = msg.sampleRate as number;
         const genMs = msg.genMs as number | undefined;
@@ -262,17 +301,22 @@ class KokoroClient {
           this.pending.delete(msg.id as number);
           p.reject(new Error(String(msg.message)));
         }
+        if (this.pending.size) this.armGen();
+        else this.clearGenTimer();
         break;
       }
     }
   }
 
   generate(text: string, voice: string): Promise<GeneratedAudio> {
-    if (!this.worker || this.state.status !== 'ready') return Promise.reject(new Error('Kokoro is not ready.'));
+    const waiting = this.restarting && this.state.status === 'loading';
+    if (!waiting && (!this.worker || this.state.status !== 'ready')) return Promise.reject(new Error('Kokoro is not ready.'));
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      this.worker!.postMessage({ type: 'generate', id, text, voice });
+      this.pending.set(id, { resolve, reject, text, voice, tries: 0 });
+      // While restarting, the job is sent once the new worker is ready.
+      if (!waiting) this.worker!.postMessage({ type: 'generate', id, text, voice });
+      if (!this.genTimer) this.armGen();
     });
   }
 
@@ -282,6 +326,69 @@ class KokoroClient {
     // Requests the worker drops will never answer; reject them so callers can move on.
     this.pending.forEach((p) => p.reject(new Error('cancelled')));
     this.pending.clear();
+    // The sentence already being generated still runs; give it time before the next job's timer counts.
+    if (this.genTimer) this.armGen(true);
+  }
+
+  /**
+   * How long to wait for the worker's next answer before deciding it has stopped. Generous: it covers the
+   * sentence already in progress, the job itself, and the background speed test, at this device's speed.
+   */
+  private genLimit(extra: boolean): number {
+    const override = Number(ls.get('pageflow:kokoroGenTimeoutMs'));
+    if (override > 0) return override;
+    const first = this.pending.values().next().value as Job | undefined;
+    const words = first ? first.text.split(/\s+/).length : 20;
+    const speed = this.state.speed ?? (this.state.backend === 'webgpu' ? 2 : 0.3);
+    const expected = (words / 2.5 / Math.max(0.05, speed)) * 1000;
+    return Math.max(45_000, expected * 3 + 20_000) + (this.state.warming || extra ? 30_000 : 0);
+  }
+  private armGen(extra = false) {
+    this.clearGenTimer();
+    if (!this.pending.size || this.restarting) return;
+    this.genTimer = setTimeout(() => this.restart(), this.genLimit(extra));
+  }
+  private clearGenTimer() {
+    if (this.genTimer) clearTimeout(this.genTimer);
+    this.genTimer = null;
+  }
+
+  /** The worker stopped answering: start a fresh one (the model loads from the cache) and re-send waiting jobs. */
+  private restart() {
+    this.clearGenTimer();
+    const now = Date.now();
+    this.restarts = this.restarts.filter((t) => now - t < 10 * 60_000);
+    // Each job gets one retry; a second stall in a few minutes means this device can't run Kokoro right now.
+    if (this.restarts.length >= 2 || [...this.pending.values()].some((j) => j.tries >= 1)) {
+      this.fail('Kokoro stopped responding on this device. Tap Try again, or use browser voices.');
+      return;
+    }
+    this.restarts.push(now);
+    this.pending.forEach((j) => j.tries++);
+    this.worker?.terminate();
+    this.worker = null;
+    this.restarting = true;
+    this.state = { ...this.state, status: 'idle' };
+    void this.init(this.lastChoice, { force: true }).catch(() => undefined);
+    this.set({ restarting: true });
+  }
+
+  private pongWaiter: (() => void) | null = null;
+  /** After the app was in the background: if the worker is idle, it must answer a ping within a few seconds. */
+  private checkAlive() {
+    if (this.state.status !== 'ready' || !this.worker || this.pending.size || this.state.warming) return;
+    const timer = setTimeout(() => {
+      this.pongWaiter = null;
+      if (this.state.status === 'ready' && !this.pending.size) {
+        this.restarts = [];
+        this.restart();
+      }
+    }, 8_000);
+    this.pongWaiter = () => {
+      clearTimeout(timer);
+      this.pongWaiter = null;
+    };
+    this.worker.postMessage({ type: 'ping' });
   }
 }
 
