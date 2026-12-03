@@ -18,6 +18,8 @@ SPEAK = """async ([id, voice, text]) => {
   try { await e.init(voice); } catch (err) { return { error: 'load: ' + err.message, step: e.getState().step }; }
   const loadMs = performance.now() - t0;
   const fromCache = !!e.getState().fromCache;
+  const saveError = e.getState().saveError || null;
+  let quota = null; try { const q = await navigator.storage.estimate(); quota = { usageMB: Math.round(q.usage / 1e6), quotaMB: Math.round(q.quota / 1e6) }; } catch {}
   const t1 = performance.now();
   let a;
   try { a = await e.generate(text, voice); } catch (err) { return { error: 'speak: ' + err.message }; }
@@ -28,7 +30,7 @@ SPEAK = """async ([id, voice, text]) => {
   const pcm = new Int16Array(buf, 44, (buf.byteLength - 44) >> 1);
   let sum = 0, peak = 0;
   for (let i = 0; i < pcm.length; i++) { const x = pcm[i] / 32768; sum += x * x; peak = Math.max(peak, Math.abs(x)); }
-  return { loadMs, fromCache, genMs, duration: a.duration, rate, bits, rms: Math.sqrt(sum / Math.max(1, pcm.length)), peak };
+  return { loadMs, fromCache, saveError, quota, genMs, duration: a.duration, rate, bits, rms: Math.sqrt(sum / Math.max(1, pcm.length)), peak };
 }"""
 
 failures = []

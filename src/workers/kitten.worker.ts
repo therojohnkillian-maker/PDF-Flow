@@ -77,6 +77,7 @@ async function load(model: string) {
     type: 'ready',
     backend: 'wasm',
     fromCache: m.fromCache && v.fromCache,
+    saveError: m.saveError ?? v.saveError,
     voices: available.map((x) => ({ id: x.id, name: x.id, language: 'en-us', gender: x.gender })),
   });
 }

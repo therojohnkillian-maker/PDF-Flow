@@ -41,6 +41,8 @@ try {
 // Serve model and runtime downloads from the Cache API, and save them there the first time.
 const cacheable = (u: string) => u.startsWith('https://huggingface.co/') || u.startsWith('https://cdn.jsdelivr.net/');
 let downloaded = false;
+let saveError: string | undefined;
+let saves: Promise<unknown>[] = [];
 const realFetch = self.fetch.bind(self);
 self.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -52,7 +54,7 @@ self.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const res = await realFetch(input, init);
     if (res.ok) {
       if (url.endsWith('.onnx')) downloaded = true;
-      void cache.put(url, res.clone()).catch(() => undefined);
+      saves.push(cache.put(url, res.clone()).catch((e: Error) => (saveError = `${e?.name ?? 'Error'}: ${e?.message ?? e}`)));
     }
     return res;
   } catch {
@@ -68,6 +70,8 @@ let busy = false;
 async function load(voice: string) {
   ort.env.wasm.numThreads = 1;
   downloaded = false;
+  saveError = undefined;
+  saves = [];
   log('Downloading the voice');
   // create() waits for the load the constructor starts (calling init() again would load the model twice).
   session = await TtsSession.create({
@@ -79,7 +83,8 @@ async function load(voice: string) {
     wasmPaths: { ...TtsSession.WASM_LOCATIONS, onnxWasm: `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/dist/` },
   });
   loadedVoice = voice;
-  post({ type: 'ready', backend: 'wasm', fromCache: !downloaded, voice });
+  await Promise.allSettled(saves); // finish saving before reporting ready
+  post({ type: 'ready', backend: 'wasm', fromCache: !downloaded, voice, saveError });
 }
 
 /** Decode the package's 16-bit PCM WAV into float samples. */

@@ -1,4 +1,4 @@
-import { Cpu, Download, Play, Square, Globe } from 'lucide-react';
+import { Cpu, Download, Play, Square, Globe, Feather, Zap } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { VoiceInfo } from '../../types';
 import { useSettings } from '../../hooks/useSettings';
@@ -9,6 +9,8 @@ import { player } from '../../services/player/PlayerService';
 import { ProgressBar } from '../common/ProgressBar';
 import { formatBytes } from '../../utils/format';
 import { Spinner } from '../audio/icons';
+import { isNeuralId } from '../../services/tts/neuralClient';
+import { NeuralSection, NeuralStatusCard, engineLabel } from './NeuralVoices';
 
 const SILENT_WAV = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAACABAAZGF0YQAAAAA=';
 // Short, so a preview is quick even on a phone that generates speech slower than real time.
@@ -29,7 +31,14 @@ function useSecondsSince(since: number | undefined, active: boolean) {
   return since ? Math.max(0, Math.round((now - since) / 1000)) : 0;
 }
 
+/** Status of the chosen engine: Piper or Kitten get their own card; otherwise Kokoro's. */
 export function EngineStatus() {
+  const { settings } = useSettings();
+  if (isNeuralId(settings.engine)) return <NeuralStatusCard id={settings.engine} />;
+  return <KokoroStatus />;
+}
+
+function KokoroStatus() {
   const k = useKokoro();
   const busy = k.status === 'loading' || !!k.warming;
   const stepSecs = useSecondsSince(k.stepAt, busy);
@@ -83,7 +92,7 @@ export function EngineStatus() {
           </span>
         )}
         <span>
-          Active engine <b className="font-semibold text-ink">{p.engine === 'kokoro' ? 'Kokoro' : p.engine === 'webspeech' ? 'Browser voice' : 'None yet'}</b>
+          Active engine <b className="font-semibold text-ink">{engineLabel(p.engine)}</b>
         </span>
       </div>
       {k.notice && <p className="text-xs text-muted">{k.notice}</p>}
@@ -143,7 +152,8 @@ export function VoicePicker() {
     listWebVoices().then(setWebVoices);
   }, []);
 
-  const showKokoro = settings.engine !== 'webspeech';
+  const showKokoro = settings.engine === 'auto' || settings.engine === 'kokoro';
+  const neuralChoice = isNeuralId(settings.engine) ? settings.engine : null;
   const voices = showKokoro ? k.voices : webVoices;
   const accents = useMemo(() => [...new Set(voices.map((v) => v.accent))].sort(), [voices]);
   const filtered = voices.filter((v) => (gender === 'all' || v.gender === gender) && (accent === 'all' || v.accent === accent));
@@ -231,27 +241,30 @@ export function VoicePicker() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Narration engine">
-        <button role="radio" aria-checked={settings.engine !== 'webspeech'} onClick={() => update({ engine: 'auto' })} className={`flex flex-col gap-2 rounded-xl border p-4 text-left text-[13px] ${settings.engine !== 'webspeech' ? 'border-[1.5px] border-primary bg-surface' : 'border-line bg-bg'}`}>
-          <span className="flex items-center justify-between font-semibold">
-            <span className="flex items-center gap-2">
-              <Cpu size={15} /> Kokoro-82M
+      <div className="grid grid-cols-2 gap-3" role="radiogroup" aria-label="Narration engine">
+        {(
+          [
+            { id: 'kokoro', on: showKokoro, pick: () => update({ engine: 'auto' }), icon: <Cpu size={15} />, name: 'Kokoro-82M', tag: 'Most natural', text: `Expressive neural voices generated on this device. Slow on phones. Downloads once (${sizeText}).` },
+            { id: 'piper', on: neuralChoice === 'piper', pick: () => update({ engine: 'piper' }), icon: <Zap size={15} />, name: 'Piper', tag: 'Fast', text: 'Clear neural voices that keep up on phones. 63 MB per voice, saved on this device.' },
+            { id: 'kitten', on: neuralChoice === 'kitten', pick: () => update({ engine: 'kitten' }), icon: <Feather size={15} />, name: 'Kitten', tag: 'Smallest', text: 'A tiny neural model with 8 voices. 41 MB in total, saved on this device.' },
+            { id: 'webspeech', on: settings.engine === 'webspeech', pick: () => update({ engine: 'webspeech' }), icon: <Globe size={15} />, name: 'Browser voices', tag: 'No download', text: `Voices built into your ${isAppleMobile() ? 'iPhone' : 'browser'}. Quality varies by device. ${webVoices.length ? `${webVoices.length} English voices found.` : webSpeechSupported() ? '' : 'Not available in this browser.'}`, disabled: !webSpeechSupported() },
+          ] as const
+        ).map((o) => (
+          <button key={o.id} role="radio" aria-checked={o.on} disabled={'disabled' in o ? o.disabled : false} onClick={o.pick} data-engine-option={o.id} className={`flex flex-col gap-1.5 rounded-xl border p-3.5 text-left text-[13px] disabled:opacity-50 ${o.on ? 'border-[1.5px] border-primary bg-surface' : 'border-line bg-bg'}`}>
+            <span className="flex flex-wrap items-center justify-between gap-1 font-semibold">
+              <span className="flex items-center gap-2">
+                {o.icon} {o.name}
+              </span>
+              <span className={`rounded-full px-2 py-0.5 text-[10.5px] ${o.on ? 'bg-accent text-primary' : 'bg-line text-muted'}`}>{o.tag}</span>
             </span>
-            <span className="rounded-full bg-accent px-2 py-0.5 text-[11px] text-primary">Recommended</span>
-          </span>
-          <span className="leading-relaxed text-muted">Natural neural voices generated on this device. Uses WebGPU when available, WebAssembly otherwise. Downloads once ({sizeText}), then loads from cache.</span>
-        </button>
-        <button role="radio" aria-checked={settings.engine === 'webspeech'} disabled={!webSpeechSupported()} onClick={() => update({ engine: 'webspeech' })} className={`flex flex-col gap-2 rounded-xl border p-4 text-left text-[13px] disabled:opacity-50 ${settings.engine === 'webspeech' ? 'border-[1.5px] border-primary bg-surface' : 'border-line bg-bg'}`}>
-          <span className="flex items-center justify-between font-semibold">
-            <span className="flex items-center gap-2">
-              <Globe size={15} /> Browser voices
-            </span>
-            <span className="rounded-full bg-line px-2 py-0.5 text-[11px] text-muted">Fallback</span>
-          </span>
-          <span className="leading-relaxed text-muted">Uses the Web Speech API built into your browser. No download, but quality varies a lot by device, operating system and browser. {webVoices.length ? `${webVoices.length} English voices found on this device.` : webSpeechSupported() ? '' : 'Not available in this browser.'}</span>
-        </button>
+            <span className="text-[12px] leading-relaxed text-muted">{o.text}</span>
+          </button>
+        ))}
       </div>
 
+      {neuralChoice && <NeuralSection id={neuralChoice} />}
+      {!neuralChoice && (
+      <>
       {showKokoro && (
         <label className="flex items-center justify-between gap-3 text-[13px]">
           <span className="font-medium">If Kokoro can't start</span>
@@ -389,6 +402,8 @@ export function VoicePicker() {
             ))}
           </div>
         </>
+      )}
+      </>
       )}
     </div>
   );

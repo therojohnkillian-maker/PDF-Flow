@@ -2,6 +2,8 @@ import { ChevronUp, Redo2, SkipBack, SkipForward, Undo2, X } from 'lucide-react'
 import { Link } from 'react-router-dom';
 import { player } from '../../services/player/PlayerService';
 import { useKokoro, usePlayer } from '../../hooks/useStores';
+import type { NeuralState } from '../../services/tts/neuralClient';
+import { useActiveNeural } from '../settings/NeuralVoices';
 import { useSettings } from '../../hooks/useSettings';
 import { Cover } from '../common/Cover';
 import { PauseGlyph, PlayGlyph, Spinner } from './icons';
@@ -13,11 +15,12 @@ import { VoiceSwitcher } from './VoiceSwitcher';
 
 export const playerHref = (bookId: string) => (bookId.startsWith('summary:') ? `/summary/${bookId.slice(8)}` : `/listen/${bookId}`);
 
-export function statusLine(p: ReturnType<typeof usePlayer>, k: ReturnType<typeof useKokoro>) {
+export function statusLine(p: ReturnType<typeof usePlayer>, k: ReturnType<typeof useKokoro>, n?: NeuralState) {
   if (p.status === 'error') return p.error ?? 'Narration stopped';
+  if (p.status === 'preparing' && n?.status === 'loading') return n.total ? `Downloading voice · ${Math.round(Math.min(1, n.loaded / n.total) * 100)}%` : 'Starting voice engine…';
   if (p.status === 'preparing' && k.status === 'loading') return k.total ? `Downloading voice model · ${Math.round((k.loaded / k.total) * 100)}%` : 'Starting voice engine…';
   if (p.status === 'preparing') return 'Preparing narration…';
-  const engine = p.engine === 'kokoro' ? 'Kokoro' : p.engine === 'webspeech' ? 'Browser voice' : 'Ready';
+  const engine = p.engine === 'kokoro' ? 'Kokoro' : p.engine === 'piper' ? 'Piper' : p.engine === 'kitten' ? 'Kitten' : p.engine === 'webspeech' ? 'Browser voice' : 'Ready';
   return `${engine} · ${p.speed}× · Sentence ${p.unitIndex + 1} of ${p.unitCount}`;
 }
 
@@ -41,8 +44,9 @@ export function MiniPlayer() {
   const p = usePlayer();
   const k = useKokoro();
   const { settings, update } = useSettings();
+  const n = useActiveNeural(settings.engine);
   if (!p.book) return null;
-  const line = statusLine(p, k);
+  const line = statusLine(p, k, n);
 
   return (
     <div className="border-t border-line bg-surface/95 backdrop-blur" role="region" aria-label="Audio player">

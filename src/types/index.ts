@@ -119,7 +119,7 @@ export interface BookSummary {
 
 export type ReadingTheme = 'light' | 'sepia' | 'dark';
 export type FontChoice = 'literata' | 'lora' | 'inter' | 'georgia';
-export type EngineChoice = 'auto' | 'kokoro' | 'webspeech';
+export type EngineChoice = 'auto' | 'kokoro' | 'webspeech' | 'piper' | 'kitten';
 export type DeviceChoice = 'auto' | 'webgpu' | 'wasm';
 
 export interface Settings {
@@ -135,6 +135,9 @@ export interface Settings {
   engine: EngineChoice;
   kokoroDevice: DeviceChoice;
   kokoroVoice: string;
+  /** Piper voice (each is its own model download). */
+  piperVoice: string;
+  kittenVoice: string;
   webVoiceURI: string;
   speed: number;
   volume: number;
@@ -155,6 +158,8 @@ export const DEFAULT_SETTINGS: Settings = {
   engine: 'auto',
   kokoroDevice: 'auto',
   kokoroVoice: 'af_heart',
+  piperVoice: 'en_US-hfc_female-medium',
+  kittenVoice: 'Bella',
   webVoiceURI: '',
   speed: 1,
   volume: 1,
@@ -170,6 +175,6 @@ export interface VoiceInfo {
   /** e.g. "American English" */
   accent: string;
   gender: 'Female' | 'Male' | 'Unknown';
-  engine: 'kokoro' | 'webspeech';
+  engine: 'kokoro' | 'webspeech' | 'piper' | 'kitten';
   grade?: string;
 }

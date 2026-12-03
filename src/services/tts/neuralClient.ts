@@ -32,6 +32,8 @@ export interface NeuralState {
   speed?: number;
   /** For Piper: the voice whose model is loaded. */
   loadedVoice?: string;
+  /** The download couldn't be saved on the device (it will download again next time). */
+  saveError?: string;
 }
 
 interface Job {
@@ -160,7 +162,7 @@ class NeuralClient {
         break;
       case 'ready':
         this.disarm();
-        this.set({ status: 'ready', step: undefined, fromCache: !!msg.fromCache, loadedVoice: this.id === 'piper' ? String(msg.voice ?? this.loadingVoice) : undefined });
+        this.set({ status: 'ready', step: undefined, fromCache: !!msg.fromCache, saveError: msg.saveError ? String(msg.saveError) : undefined, loadedVoice: this.id === 'piper' ? String(msg.voice ?? this.loadingVoice) : undefined });
         this.readyWaiters.splice(0).forEach((w) => w.resolve());
         break;
       case 'error':

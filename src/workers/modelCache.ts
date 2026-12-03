@@ -7,17 +7,21 @@
 export interface Fetched {
   buffer: ArrayBuffer;
   fromCache: boolean;
+  /** Why the download couldn't be saved on the device, if it couldn't. */
+  saveError?: string;
 }
 
 /** Fetch `url`, from `cacheName` if saved before; otherwise download it with progress and save it. */
 export async function cachedFetch(url: string, cacheName: string, onProgress?: (loaded: number, total: number) => void): Promise<Fetched> {
   let cache: Cache | null = null;
+  let saveError: string | undefined;
   try {
     cache = await caches.open(cacheName);
     const hit = await cache.match(url);
     if (hit) return { buffer: await hit.arrayBuffer(), fromCache: true };
-  } catch {
+  } catch (e) {
     cache = null; // storage unavailable (e.g. private mode): download every time
+    saveError = `storage unavailable: ${(e as Error)?.message ?? e}`;
   }
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Download failed (${res.status}) for ${url.split('/').pop()}`);
@@ -46,10 +50,11 @@ export async function cachedFetch(url: string, cacheName: string, onProgress?: (
   }
   try {
     await cache?.put(url, new Response(buffer.slice(0), { headers: { 'content-type': res.headers.get('content-type') || 'application/octet-stream' } }));
-  } catch {
-    /* quota or storage error: still usable this session */
+  } catch (e) {
+    // Quota or storage error: still usable this session, but it will download again next time.
+    saveError = `${(e as Error)?.name ?? 'Error'}: ${(e as Error)?.message ?? e}`;
   }
-  return { buffer, fromCache: false };
+  return { buffer, fromCache: false, saveError };
 }
 
 /** Is `url` already saved in `cacheName`? */
