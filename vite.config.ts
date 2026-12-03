@@ -64,6 +64,8 @@ export default defineConfig({
     }),
   ],
   worker: { format: 'es' },
+  // COI=1 serves the preview with cross-origin isolation headers, to measure multi-threaded speech (benchmarks only).
+  preview: process.env.COI === '1' ? { headers: { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' } } : undefined,
   build: {
     target: 'es2022',
     chunkSizeWarningLimit: 2500,

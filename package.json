@@ -1,7 +1,7 @@
 {
   "name": "pageflow",
   "private": true,
-  "version": "1.3.4",
+  "version": "1.4.0",
   "type": "module",
   "description": "PageFlow: a private PDF & EPUB reader with natural AI narration (Kokoro TTS).",
   "license": "MIT",

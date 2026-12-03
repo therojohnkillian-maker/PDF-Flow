@@ -35,6 +35,8 @@ export function loadWebVoices(): Promise<SpeechSynthesisVoice[]> {
 
 export async function listWebVoices(): Promise<VoiceInfo[]> {
   const voices = await loadWebVoices();
+  // iPhone, iPad and Mac name their natural neural voices "Premium" or "Enhanced" (downloaded in system settings).
+  const tier = (n: string) => (/premium/i.test(n) ? 2 : /enhanced/i.test(n) ? 1 : 0);
   return voices
     .filter((v) => v.lang.toLowerCase().startsWith('en'))
     .map((v) => ({
@@ -43,8 +45,11 @@ export async function listWebVoices(): Promise<VoiceInfo[]> {
       accent: ACCENT_NAMES[v.lang.replace('_', '-')] ?? v.lang,
       gender: guessGender(v.name),
       engine: 'webspeech' as const,
-      grade: v.localService ? 'On device' : 'Online',
-    }));
+      grade: tier(v.name) === 2 ? 'Premium' : tier(v.name) === 1 ? 'Enhanced' : v.localService ? 'On device' : 'Online',
+      _tier: tier(v.name),
+    }))
+    .sort((a, b) => b._tier - a._tier)
+    .map(({ _tier, ...v }) => v);
 }
 
 /** Speak one chunk. Resolves when it finishes, rejects if interrupted. */

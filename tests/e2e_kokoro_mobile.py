@@ -84,10 +84,10 @@ with sync_playwright() as p:
     rp = rctx.new_page()
     rp.goto(BASE + "#/settings")
     rp.click("button:has-text('Load Kokoro voices')")
-    # Offline (build sandbox): a download error. Online (CI): download progress or the voice list.
-    rp.wait_for_function("() => document.body.innerText.includes(\"Kokoro couldn't start\") || /MB of|Setting up|Warming up|Preview /.test(document.body.innerText)", timeout=25000)
+    # Offline (build sandbox): a download error. Online (CI): loading steps, download progress or the voice list.
+    rp.wait_for_function("() => document.body.innerText.includes(\"Kokoro couldn't start\") || !!document.querySelector('[data-kokoro-step]') || /MB of|Setting up|Warming up|Preview /.test(document.body.innerText)", timeout=25000)
     msg = rp.inner_text("main")
-    check("real Kokoro worker runs and answers within seconds", "Kokoro couldn't start" in msg or "MB of" in msg or "Setting up" in msg or "Warming up" in msg)
+    check("real Kokoro worker runs and answers within seconds", any(t in msg for t in ["Kokoro couldn't start", "Step:", "MB of", "Setting up", "Warming up"]))
     check("real worker reports progress or a network error, not a stall", "didn't start" not in msg and "Couldn't reach" not in msg)
     rctx.close()
 
