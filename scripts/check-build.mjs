@@ -8,6 +8,8 @@ const rules = [
   { name: 'Kokoro worker', match: /^kokoro\.worker-.*\.js$/, min: 1_000_000 },
   { name: 'Summary worker', match: /^summary\.worker-.*\.js$/, min: 2_000 },
   { name: 'PDF.js worker', match: /^pdf\.worker\.min-.*\.mjs$/, min: 500_000 },
+  { name: 'Piper worker', match: /^piper\.worker-.*\.js$/, min: 100_000 },
+  { name: 'Kitten worker', match: /^kitten\.worker-.*\.js$/, min: 100_000 },
 ];
 let failed = false;
 for (const r of rules) {

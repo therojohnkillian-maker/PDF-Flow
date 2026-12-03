@@ -13,6 +13,7 @@ import '@fontsource/lora/600.css';
 import './styles/index.css';
 import App from './App';
 import { startPwa } from './services/pwa/pwa';
+import './services/tts/neuralClient';
 
 void startPwa();
 

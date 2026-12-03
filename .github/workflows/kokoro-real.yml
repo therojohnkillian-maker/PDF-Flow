@@ -45,6 +45,16 @@ jobs:
           BROWSER: ${{ matrix.browser }}
           DEVICE: ${{ matrix.device }}
           REPORT: report.json
+      - name: Piper and Kitten (real models; must pass)
+        if: always()
+        run: |
+          curl -s -o /dev/null http://localhost:4173/ || (npx vite preview --port 4173 --strictPort >/tmp/preview2.log 2>&1 &)
+          for i in $(seq 1 30); do curl -s -o /dev/null http://localhost:4173/ && break; sleep 1; done
+          python tests/real_engines.py
+        env:
+          PAGEFLOW_URL: http://localhost:4173/
+          BROWSER: ${{ matrix.browser }}
+          DEVICE: ${{ matrix.device }}
       - name: Upload report
         if: always()
         uses: actions/upload-artifact@v4
