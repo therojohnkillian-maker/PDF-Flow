@@ -204,12 +204,10 @@ PageFlow itself is MIT licensed (see `LICENSE`).
 | @huggingface/transformers | 3.8 | Apache-2.0 | Model loading and inference |
 | onnxruntime-web | 1.22 | MIT | WebGPU and WebAssembly runtime |
 | phonemizer | 1.2.1 | Apache-2.0 (package); bundles eSpeak NG, which is GPL-3.0 | Text-to-phoneme conversion for Kokoro |
-| @mintplex-labs/piper-tts-web | 1.0.5 | MIT; its phonemizer (piper-phonemize, loaded from jsDelivr) includes eSpeak NG, GPL-3.0 | Piper voices, **voice speed test page only** |
-| onnxruntime-web | 1.18.0 | MIT | Runtime for Piper, **voice speed test page only** |
 | lucide-react | 0.460 | ISC | Icons |
 | @fontsource/inter, literata, lora | 5.x | SIL OFL 1.1 | Self-hosted fonts |
 
-The Kokoro-82M model weights are Apache-2.0 and are downloaded at runtime from Hugging Face; they are not stored in this repository. Piper voices for the speed test are downloaded from Hugging Face at runtime; each voice has its own licence on its model card, to be checked before Piper is used in PageFlow itself.
+The Kokoro-82M model weights are Apache-2.0 and are downloaded at runtime from Hugging Face; they are not stored in this repository.
 
 **Licence note:** the `phonemizer` package bundles a WebAssembly build of eSpeak NG, which is licensed under GPL-3.0. If you redistribute PageFlow builds, review whether this affects your distribution terms, or replace the phonemizer with a differently licensed one.
 
