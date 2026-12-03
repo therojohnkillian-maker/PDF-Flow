@@ -2,6 +2,14 @@
 
 Each version lives on its own branch, `release/vX.Y.Z`. Restore any version by deploying its branch (see RELEASING.md).
 
+## 1.4.2 (`release/v1.4.2`)
+- Fix: a Kokoro voice preview could spin forever ("Generating preview… 354 s" on iPhone). Kokoro's worker had stopped answering, most likely because iOS stopped it while the app was in the background, and nothing noticed.
+- Kokoro now has a time limit for each sentence, based on the sentence's length and this device's speed (at least 45 s). If the worker doesn't answer in time, PageFlow restarts it from the saved model and retries. A second stall within a few minutes shows "Kokoro stopped responding on this device" with Try again, instead of an endless spinner.
+- When the app comes back after more than a minute in the background, PageFlow checks that Kokoro still answers and restarts it quietly if not.
+- Narration recovers the same way.
+- Shorter preview line ("Hi, I'm Heart. This is how I'll sound reading your book."), so previews are quicker on a phone.
+- New test: `e2e_kokoro_stall.py` (iPhone 14 view).
+
 ## 1.4.1 (`release/v1.4.1`)
 - Listening: the play button no longer flashes a spinner and the status no longer flashes "Preparing narration…" between sentences. "Preparing" now appears only if the next sentence isn't ready after 0.4 s.
 - Listening: the page no longer jumps when a new sentence starts. The "Now speaking" card has a fixed height (long sentences scroll inside it), and the "Speed on this device" figure has a fixed width so it can't rewrap its line.

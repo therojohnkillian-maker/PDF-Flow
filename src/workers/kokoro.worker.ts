@@ -11,7 +11,8 @@ const MODEL_ID = 'onnx-community/Kokoro-82M-v1.0-ONNX';
 type InMsg =
   | { type: 'init'; device: 'auto' | 'webgpu' | 'wasm'; dtype?: string }
   | { type: 'generate'; id: number; text: string; voice: string }
-  | { type: 'cancel' };
+  | { type: 'cancel' }
+  | { type: 'ping' };
 
 let tts: KokoroTTS | null = null;
 let queue: { id: number; text: string; voice: string }[] = [];
@@ -133,6 +134,8 @@ self.onmessage = async (e: MessageEvent<InMsg>) => {
     void pump();
   } else if (msg.type === 'cancel') {
     queue = [];
+  } else if (msg.type === 'ping') {
+    post({ type: 'pong' });
   }
 };
 
