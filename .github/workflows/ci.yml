@@ -1,0 +1,48 @@
+name: Tests
+
+# Every release branch and pull request is built and tested. Deploys reuse this workflow,
+# so nothing reaches the live site without passing it.
+on:
+  push:
+    branches: ['release/**']
+  pull_request:
+    branches: [main]
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: |
+          npm ci --ignore-scripts
+          pip install playwright==1.63.0 reportlab
+          python -m playwright install --with-deps chromium
+      - name: Type-check, build and check worker bundles
+        run: npm run build
+        env:
+          VITE_BASE: ./
+      - name: Browser tests
+        run: tests/run_all.sh
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: /tmp/pageflow-shots
+          if-no-files-found: ignore

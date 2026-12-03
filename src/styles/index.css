@@ -79,6 +79,19 @@ body,
   height: 100%;
 }
 
+/* The page itself never scrolls; only the app's own panes do. Otherwise iOS can slide the whole app up
+   (pulling up at the bottom of a home-screen app) and leave it stuck with a blank strip under the tab bar. */
+html,
+body {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+#root {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+}
+
 body {
   @apply bg-bg font-sans text-ink antialiased;
   -webkit-tap-highlight-color: transparent;

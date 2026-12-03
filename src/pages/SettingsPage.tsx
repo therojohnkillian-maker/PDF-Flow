@@ -12,7 +12,7 @@ import { player } from '../services/player/PlayerService';
 import { formatBytes } from '../utils/format';
 import { useToast } from '../components/common/Toast';
 import type { BookMeta } from '../types';
-import { isIOS, promptInstall, usePwa } from '../services/pwa/pwa';
+import { APP_VERSION, applyUpdate, checkForUpdate, isIOS, promptInstall, usePwa } from '../services/pwa/pwa';
 
 function Panel({ id, title, note, children }: { id: string; title: string; note?: string; children: ReactNode }) {
   return (
@@ -75,6 +75,8 @@ export default function SettingsPage() {
       </Panel>
 
       <OfflinePanel modelBytes={modelBytes} />
+
+      <AboutPanel />
 
       <Panel id="s-store" title="Storage" note="Books and the voice model are stored separately">
         <div className="grid gap-3 sm:grid-cols-2">
@@ -203,3 +205,40 @@ function OfflineRow({ ok, label, detail }: { ok: boolean | null; label: string; 
     </li>
   );
 }
+
+function AboutPanel() {
+  const pwa = usePwa();
+  const status = pwa.needRefresh
+    ? 'A new version is ready.'
+    : pwa.checking
+      ? 'Checking for updates…'
+      : pwa.lastChecked
+        ? `Up to date · checked ${new Date(pwa.lastChecked).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+        : pwa.online
+          ? 'Updates are checked when you open the app and every 30 minutes.'
+          : "You're offline. Updates are checked when you're back online.";
+  return (
+    <Panel id="s-about" title="About">
+      <div className="flex flex-col gap-3 text-[13px] sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-0.5">
+          <span>
+            PageFlow <b className="font-semibold" data-app-version>{APP_VERSION}</b>
+          </span>
+          <span className="text-muted" data-update-status>
+            {status}
+          </span>
+        </div>
+        {pwa.needRefresh ? (
+          <button className="btn-primary shrink-0" onClick={applyUpdate}>
+            Update now
+          </button>
+        ) : (
+          <button className="btn-soft shrink-0" disabled={pwa.checking || !pwa.online || !pwa.supported} onClick={() => void checkForUpdate()}>
+            Check for updates
+          </button>
+        )}
+      </div>
+    </Panel>
+  );
+}
+

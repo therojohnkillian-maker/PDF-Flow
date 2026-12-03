@@ -47,7 +47,8 @@ export function AppShell({ children }: { children: ReactNode }) {
         <Sidebar compact />
       </div>
       <div className="flex min-w-0 flex-1 flex-col">
-        <main id="main" className="safe-top min-h-0 flex-1 overflow-y-auto scrollbar-thin">
+        {/* relative: keeps absolutely positioned children (e.g. the hidden file input) inside this scroll area */}
+        <main id="main" className="safe-top relative min-h-0 flex-1 overflow-y-auto overscroll-y-contain scrollbar-thin">
           {children}
         </main>
         <PlayerNotice />
