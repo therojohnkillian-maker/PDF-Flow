@@ -205,7 +205,8 @@ class KokoroClient {
     this.worker.onerror = (e) => this.fail(e.message || 'The voice engine stopped unexpectedly.');
     // Testing hook: force a model format (e.g. 'fp32', 'uint8') to compare speeds.
     const dtype = ls.get('pageflow:kokoroDtype') || undefined;
-    this.worker.postMessage({ type: 'init', device, dtype });
+    // On phones the background speed test would sit in front of the first preview; skip it there.
+    this.worker.postMessage({ type: 'init', device, dtype, skipWarm: plan.constrained });
     this.set({ plan });
     this.arm(20_000, "The voice engine didn't start in this browser. Reload the page and try again.");
     return waiter;
@@ -229,6 +230,9 @@ class KokoroClient {
       case 'log':
         console.info(`[kokoro ${msg.at}s] ${msg.step}`);
         this.set({ step: String(msg.step), stepAt: Date.now() });
+        // The worker just started (or finished) a step, so it is working, only perhaps slowly. A working
+        // worker can't answer while the model runs, so give it the full ceiling rather than restarting it.
+        if (this.pending.size && !this.restarting) this.armGen(false, true);
         break;
       case 'alive':
         this.arm(60_000, "Couldn't reach the voice model server (huggingface.co). Check your connection and try again.");
@@ -334,19 +338,22 @@ class KokoroClient {
    * How long to wait for the worker's next answer before deciding it has stopped. Generous: it covers the
    * sentence already in progress, the job itself, and the background speed test, at this device's speed.
    */
-  private genLimit(extra: boolean): number {
+  private genLimit(extra: boolean, working = false): number {
     const override = Number(ls.get('pageflow:kokoroGenTimeoutMs'));
+    if (working) return override > 0 ? override * 4 : 120_000;
     if (override > 0) return override;
     const first = this.pending.values().next().value as Job | undefined;
     const words = first ? first.text.split(/\s+/).length : 20;
     const speed = this.state.speed ?? (this.state.backend === 'webgpu' ? 2 : 0.3);
     const expected = (words / 2.5 / Math.max(0.05, speed)) * 1000;
-    return Math.max(45_000, expected * 3 + 20_000) + (this.state.warming || extra ? 30_000 : 0);
+    // Capped: this detects a worker that has stopped, not one that is slow. A tiny speed estimate must not
+    // stretch the wait to many minutes.
+    return Math.min(120_000, Math.max(45_000, expected * 3 + 20_000) + (this.state.warming || extra ? 30_000 : 0));
   }
-  private armGen(extra = false) {
+  private armGen(extra = false, working = false) {
     this.clearGenTimer();
     if (!this.pending.size || this.restarting) return;
-    this.genTimer = setTimeout(() => this.restart(), this.genLimit(extra));
+    this.genTimer = setTimeout(() => this.restart(), this.genLimit(extra, working));
   }
   private clearGenTimer() {
     if (this.genTimer) clearTimeout(this.genTimer);

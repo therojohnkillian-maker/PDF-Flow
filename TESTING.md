@@ -54,7 +54,7 @@ Uses a generated 400-page PDF and Chrome's CPU throttling so progress is visible
 | On a 390 px phone the Imports panel fits the screen and sits above the tab bar | ✅ |
 | No page errors | ✅ |
 
-## Voice previews on iPhone (`tests/e2e_kokoro_preview.py`, 13 checks, all passing)
+## Voice previews on iPhone (`tests/e2e_kokoro_preview.py`, 19 checks, all passing)
 
 Emulates the iOS rule that audio may only start inside a tap (or on an element started inside one), with a stand-in Kokoro worker that takes 6 s per clip, like a phone. The previous preview code was silently blocked under this rule (0 clips played); the current code plays.
 
@@ -94,12 +94,16 @@ Desktop listening page with a stand-in Kokoro voice, checked on every animation 
 - A sentence that isn't ready yet still shows the spinner.
 - Before the fix, the same test caught 3 spinner flashes and a 20 px jump.
 
-## Kokoro stops answering (`tests/e2e_kokoro_stall.py`, 12 checks, all passing)
+On iPhone the stand-in skips the background speed test like the real worker; speed appears after the first preview, and the Premium-voice tip appears in the voice list when no Premium or Enhanced voice is installed.
+
+## Kokoro stops answering or is very slow (`tests/e2e_kokoro_stall.py`, 21 checks, all passing)
 iPhone 14 view, with a stand-in worker that can freeze the way a worker iOS stopped in the background does.
 - A frozen worker during a preview: "Restarting Kokoro…", the voice list stays on screen, a new worker starts and the preview plays.
 - Two stalls in a row: "Kokoro stopped responding on this device" and Try again (which works), with no spinner left.
 - Back from the background with a frozen idle worker: it is restarted quietly, and the next preview plays at once.
 - Narration continues after a frozen worker is restarted.
+- A slow sentence that has visibly started is not mistaken for a frozen worker.
+- Slow but working (about 0.1×, real time limits): the hint shows Kokoro's current step; after 30 s the spinner stops and offers Keep waiting or Use iPhone voices instead; Keep waiting plays the preview when ready; the worker is not restarted; Use iPhone voices switches the engine.
 
 ## Offline use (`tests/e2e_offline.py`, 17 checks, all passing)
 

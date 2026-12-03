@@ -2,6 +2,16 @@
 
 Each version lives on its own branch, `release/vX.Y.Z`. Restore any version by deploying its branch (see RELEASING.md).
 
+## 1.4.3 (`release/v1.4.3`)
+- iPhone report: a preview was still spinning after 109 s on 1.4.2, on a freshly started engine. That is not the frozen-in-background case 1.4.2 handles. Kokoro may simply be too slow on the phone, and a Kokoro preview has not yet been confirmed playing on the iPhone.
+- Previews stop spinning after 30 s and offer a choice: **Keep waiting**, or **Use iPhone voices instead** (browser voices on other devices). The preview keeps generating in the background and plays if it finishes.
+- While a preview is generating, Settings shows what Kokoro is doing ("Kokoro: Running the model · 41 s"), so a screenshot shows where it is stuck.
+- iPhone and low-memory devices skip the background speed test, which could hold up the first preview; speed is measured from the first real sentence instead.
+- The restart time limit has a 2-minute ceiling. A worker that has reported starting a sentence counts as working and gets that full ceiling instead of being restarted.
+- Removed the "usually takes 10 to 20 seconds" hint, which was never measured on a phone.
+- iPhone: the 30-second card explains how to add Premium and Enhanced iPhone voices, and the iPhone voice list shows the same tip when none are installed. (With no speed test on iPhone, the slow-device card that carried this advice could otherwise never appear.)
+- Tests: `e2e_kokoro_stall.py` adds a Kokoro that is slow but working, run with the real time limits (21 checks). The stand-in workers now skip the speed test on iPhone like the real worker, and the iPhone checks in `e2e_kokoro_preview.py` were rewritten for that (19 checks). `real_kokoro.py` no longer waits for a speed test on iPhone profiles.
+
 ## 1.4.2 (`release/v1.4.2`)
 - Fix: a Kokoro voice preview could spin forever ("Generating preview… 354 s" on iPhone). Kokoro's worker had stopped answering, most likely because iOS stopped it while the app was in the background, and nothing noticed.
 - Kokoro now has a time limit for each sentence, based on the sentence's length and this device's speed (at least 45 s). If the worker doesn't answer in time, PageFlow restarts it from the saved model and retries. A second stall within a few minutes shows "Kokoro stopped responding on this device" with Try again, instead of an endless spinner.

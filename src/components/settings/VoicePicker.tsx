@@ -13,6 +13,10 @@ import { Spinner } from '../audio/icons';
 const SILENT_WAV = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAACABAAZGF0YQAAAAA=';
 // Short, so a preview is quick even on a phone that generates speech slower than real time.
 const sample = (name: string) => `Hi, I'm ${name}. This is how I'll sound reading your book.`;
+/** Where iPhone keeps its natural-sounding voices. */
+const IOS_PREMIUM_HELP = 'To add them on iPhone: Settings › Accessibility › Spoken Content (Read & Speak on newer iOS) › Voices › English, then download a Premium or Enhanced voice.';
+/** After this long, stop the spinner and offer a choice instead of waiting on. */
+const PREVIEW_CAP_S = 30;
 
 /** Seconds since `since`, updated every second while `active`. */
 function useSecondsSince(since: number | undefined, active: boolean) {
@@ -119,6 +123,8 @@ export function VoicePicker() {
   const [previewBusy, setPreviewBusy] = useState(false);
   const [previewSecs, setPreviewSecs] = useState(0);
   const [previewMsg, setPreviewMsg] = useState<string | null>(null);
+  /** The user chose to keep waiting past the cap. */
+  const [previewPatient, setPreviewPatient] = useState(false);
   const audio = useRef<HTMLAudioElement | null>(null);
   // Clips already generated in this visit, so a second tap plays at once (and inside the tap, which iOS needs).
   const clips = useRef(new Map<string, string>());
@@ -127,6 +133,7 @@ export function VoicePicker() {
   useEffect(() => {
     if (!previewBusy) return;
     setPreviewSecs(0);
+    setPreviewPatient(false);
     const t = setInterval(() => setPreviewSecs((s) => s + 1), 1000);
     return () => clearInterval(t);
   }, [previewBusy]);
@@ -141,6 +148,8 @@ export function VoicePicker() {
   const accents = useMemo(() => [...new Set(voices.map((v) => v.accent))].sort(), [voices]);
   const filtered = voices.filter((v) => (gender === 'all' || v.gender === gender) && (accent === 'all' || v.accent === accent));
   const selectedId = showKokoro ? settings.kokoroVoice : settings.webVoiceURI;
+  const previewCapped = previewBusy && previewSecs >= PREVIEW_CAP_S && !previewPatient && !k.restarting;
+  const stepSecs = useSecondsSince(k.stepAt, previewBusy);
 
   const stopPreview = () => {
     previewToken.current++;
@@ -268,12 +277,18 @@ export function VoicePicker() {
           <p className="mt-1 text-muted">
             It works, but narration will pause while each sentence is prepared.
             {isAppleMobile()
-              ? ' For uninterrupted listening, choose Browser voices and pick a Premium or Enhanced voice. They sound natural, start instantly and work offline. To add them on iPhone: Settings › Accessibility › Spoken Content (Read & Speak on newer iOS) › Voices › English.'
+              ? ` For uninterrupted listening, choose Browser voices and pick a Premium or Enhanced voice. They sound natural, start instantly and work offline. ${IOS_PREMIUM_HELP}`
               : ' For uninterrupted listening, choose Browser voices, or use Kokoro on a computer with WebGPU.'}
           </p>
           <button className="btn-soft mt-2" onClick={() => update({ engine: 'webspeech' })}>
             Use browser voices
           </button>
+        </div>
+      )}
+      {!showKokoro && isAppleMobile() && webVoices.length > 0 && !webVoices.some((v) => v.grade === 'Premium' || v.grade === 'Enhanced') && (
+        <div className="rounded-xl border border-line bg-surface p-3 text-xs leading-relaxed" role="note" data-premium-help>
+          <p className="font-semibold text-ink">No Premium or Enhanced voices on this iPhone yet.</p>
+          <p className="mt-1 text-muted">They sound much more natural than the standard voices, and they're free. {IOS_PREMIUM_HELP} Then reopen PageFlow.</p>
         </div>
       )}
       {showKokoro && !plan.constrained && (
@@ -324,18 +339,42 @@ export function VoicePicker() {
                 ))}
               </select>
             )}
-            {previewBusy && (
+            {previewBusy && !previewCapped && (
               <span className="flex items-center gap-1.5 text-xs text-muted" data-preview-busy>
                 <Spinner size={12} /> {k.restarting ? 'Restarting Kokoro…' : 'Generating preview…'} {previewSecs > 1 ? `${previewSecs} s` : ''}
               </span>
             )}
           </div>
-          {previewBusy && (k.restarting || previewSecs >= 15) && (
+          {previewBusy && !previewCapped && (k.restarting || previewSecs >= 8) && (
             <p className="text-xs leading-relaxed text-muted" data-preview-hint>
               {k.restarting
-                ? 'Kokoro stopped responding (this can happen after the app has been in the background), so PageFlow is restarting it from the saved model. Your preview will play when it is ready.'
-                : 'Still working. On a phone a preview usually takes 10 to 20 seconds. If Kokoro has stopped responding, PageFlow restarts it automatically.'}
+                ? 'Kokoro stopped responding, so PageFlow is restarting it from the saved model. Your preview will play when it is ready.'
+                : 'Still working.'}{' '}
+              {/* The engine's current step, so a screenshot shows where it is. */}
+              {k.step && <span data-preview-step>Kokoro: {k.step}{stepSecs > 1 ? ` · ${stepSecs} s` : ''}.</span>}
             </p>
+          )}
+          {previewCapped && (
+            <div className="flex flex-col items-start gap-2 rounded-xl border border-line bg-bg p-3 text-xs leading-relaxed text-ink" role="status" data-preview-capped>
+              <p>
+                Kokoro hasn't finished this preview after {previewSecs} s.
+                {isAppleMobile() ? ' On this iPhone it may be too slow to use right now.' : ' It may be too slow on this device right now.'}
+                {k.step && <span className="text-muted"> Kokoro: {k.step}{stepSecs > 1 ? ` · ${stepSecs} s` : ''}.</span>}
+              </p>
+              {isAppleMobile() && (
+                <p className="text-muted" data-premium-help>
+                  iPhone's Premium and Enhanced voices sound natural, start instantly and work offline. {IOS_PREMIUM_HELP}
+                </p>
+              )}
+              <div className="flex flex-wrap gap-2">
+                <button className="btn-soft" onClick={() => setPreviewPatient(true)}>Keep waiting</button>
+                {webSpeechSupported() && (
+                  <button className="btn-soft" onClick={() => { stopPreview(); update({ engine: 'webspeech' }); }}>
+                    {isAppleMobile() ? 'Use iPhone voices instead' : 'Use browser voices instead'}
+                  </button>
+                )}
+              </div>
+            </div>
           )}
           {previewMsg && !previewBusy && (
             <p className="text-xs leading-relaxed text-ink" role="status" data-preview-msg>
