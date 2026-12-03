@@ -60,7 +60,17 @@ export default function ListenPage() {
   }, [id]);
 
   useEffect(() => {
-    activeRow.current?.scrollIntoView({ block: 'nearest' });
+    document.querySelector('[data-now-speaking]')?.scrollTo({ top: 0 });
+  }, [p.unitIndex, p.chapter]);
+
+  useEffect(() => {
+    // Scroll only the chapter list. scrollIntoView would also scroll the page itself.
+    const row = activeRow.current;
+    const list = row?.parentElement?.closest<HTMLElement>('[data-chapter-list]');
+    if (!row || !list) return;
+    const top = row.offsetTop;
+    if (top < list.scrollTop) list.scrollTop = top;
+    else if (top + row.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = top + row.offsetHeight - list.clientHeight;
   }, [p.chapter, content]);
 
   if (missing)
@@ -176,7 +186,7 @@ export default function ListenPage() {
         <EngineStatus />
         <div>
           <h2 className="mb-3 font-serif text-xl font-medium text-primary">Now speaking</h2>
-          <div className="rounded-r-xl2 border-l-[3px] border-primary bg-surface px-5 py-4 font-serif text-base leading-relaxed">
+          <div data-now-speaking className="h-[11.5rem] overflow-y-auto rounded-r-xl2 border-l-[3px] border-primary bg-surface px-5 py-4 font-serif text-base leading-relaxed scrollbar-thin">
             <small className="mb-2 block font-sans text-[11px] uppercase tracking-[0.12em] text-muted">
               Sentence {p.unitIndex + 1} of {p.unitCount} · Chapter {p.chapter + 1}
             </small>
@@ -185,7 +195,7 @@ export default function ListenPage() {
         </div>
         <div className="min-h-0">
           <h2 className="mb-3 font-serif text-xl font-medium text-primary">Chapters</h2>
-          <div className="max-h-[420px] overflow-y-auto rounded-xl2 border border-line bg-surface scrollbar-thin">
+          <div data-chapter-list className="relative max-h-[420px] overflow-y-auto rounded-xl2 border border-line bg-surface scrollbar-thin">
             {content.chapters.map((c, i) => (
               <button
                 key={i}

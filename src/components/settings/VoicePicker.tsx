@@ -58,7 +58,7 @@ export function EngineStatus() {
           </span>
         </>
       )}
-      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
+      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted [&>span]:whitespace-nowrap">
         {k.backend && (
           <span>
             Backend <b className="font-semibold text-ink">{k.backend === 'webgpu' ? 'WebGPU' : 'WebAssembly'}</b>
@@ -71,7 +71,10 @@ export function EngineStatus() {
         )}
         {k.speed !== undefined && (
           <span data-kokoro-speed title="Seconds of speech generated per second of work. Above 1× keeps up with listening.">
-            Speed on this device <b className={`font-semibold ${k.speed >= 1 ? 'text-ink' : 'text-danger'}`}>{k.speed.toFixed(1)}× real time</b>
+            Speed on this device{' '}
+            {/* Fixed width so the figure updating after each sentence can't rewrap the row and move the page. */}
+            <b className={`inline-block min-w-[3.6em] text-right font-semibold tabular-nums ${k.speed >= 1 ? 'text-ink' : 'text-danger'}`}>{k.speed.toFixed(1)}×</b>
+            <b className={`font-semibold ${k.speed >= 1 ? 'text-ink' : 'text-danger'}`}> real time</b>
           </span>
         )}
         <span>
