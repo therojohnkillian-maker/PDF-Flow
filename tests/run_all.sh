@@ -11,11 +11,16 @@ PREVIEW=$!
 mkdir -p /tmp/site && ln -sfn "$PWD/dist" /tmp/site/PDF-Flow
 (cd /tmp/site && python3 -m http.server 4174 >/tmp/site.log 2>&1) &
 SITE=$!
-trap 'kill $PREVIEW $SITE 2>/dev/null' EXIT
+# A "newer" copy for the update test, served with the current build under /PDF-Flow/ on port 4175.
+APP_VERSION=9.9.9 npx vite build --outDir dist-next >/tmp/build-next.log 2>&1
+mkdir -p /tmp/site-upd && ln -sfn "$PWD/dist" /tmp/site-upd/PDF-Flow
+(cd /tmp/site-upd && python3 -m http.server 4175 >/tmp/site-upd.log 2>&1) &
+UPD=$!
+trap 'kill $PREVIEW $SITE $UPD 2>/dev/null' EXIT
 for i in $(seq 1 30); do curl -s -o /dev/null http://localhost:4173/ && curl -s -o /dev/null http://localhost:4174/PDF-Flow/ && break; sleep 1; done
 
 status=0
-for t in e2e e2e_features e2e_loading e2e_kokoro_mobile e2e_kokoro_preview; do
+for t in e2e e2e_features e2e_loading e2e_kokoro_mobile e2e_kokoro_preview e2e_iphone; do
   echo "::group::$t"
   PAGEFLOW_URL=http://localhost:4173/ python3 tests/$t.py || status=1
   echo "::endgroup::"

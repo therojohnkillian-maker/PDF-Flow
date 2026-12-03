@@ -4,6 +4,10 @@
  * Books live in IndexedDB and the voice model in Cache Storage, so both are available offline too.
  */
 import { useSyncExternalStore } from 'react';
+import { player } from '../player/PlayerService';
+import { getImportJobs, isActive } from '../importQueue';
+
+export const APP_VERSION: string = __APP_VERSION__;
 
 export interface PwaState {
   supported: boolean;
@@ -15,6 +19,9 @@ export interface PwaState {
   /** The browser offered to install the app (Chrome, Edge, Android). */
   canInstall: boolean;
   installed: boolean;
+  /** Last update check: when, and what it found. */
+  checking: boolean;
+  lastChecked?: number;
 }
 
 interface InstallPromptEvent extends Event {
@@ -33,6 +40,7 @@ let state: PwaState = {
   online: typeof navigator === 'undefined' ? true : navigator.onLine,
   canInstall: false,
   installed: isStandalone(),
+  checking: false,
 };
 const listeners = new Set<() => void>();
 const set = (patch: Partial<PwaState>) => {
@@ -41,6 +49,49 @@ const set = (patch: Partial<PwaState>) => {
 };
 
 let updateSW: ((reload?: boolean) => Promise<void>) | null = null;
+let registration: ServiceWorkerRegistration | undefined;
+const UPDATED_KEY = 'pageflow:updatedFrom';
+
+/** Not reading, listening or importing: safe to reload into a new version without interrupting anything. */
+function isIdle() {
+  const h = location.hash;
+  if (h.startsWith('#/read/') || h.startsWith('#/listen/')) return false;
+  const st = player.getState().status;
+  if (st === 'playing' || st === 'preparing') return false;
+  return !importJobsActive();
+}
+const importJobsActive = () => getImportJobs().some(isActive);
+
+/** Ask the server for a newer version. Called at launch, whenever the app comes back to the foreground, and every 30 minutes. */
+export async function checkForUpdate(): Promise<void> {
+  if (!registration || !navigator.onLine) return;
+  set({ checking: true });
+  try {
+    await registration.update();
+  } catch {
+    /* offline or server error: try again next time */
+  } finally {
+    set({ checking: false, lastChecked: Date.now() });
+  }
+}
+
+function onUpdateReady() {
+  // iPhone home-screen apps are rarely restarted, so don't wait for a restart: if nothing is in progress,
+  // switch to the new version straight away. Otherwise offer it with a Reload button.
+  if (isIdle()) applyUpdate();
+  else set({ needRefresh: true });
+}
+
+/** The version this app was updated from in the last reload, if any (shown once). */
+export function takeUpdatedFrom(): string | null {
+  try {
+    const v = localStorage.getItem(UPDATED_KEY);
+    if (v) localStorage.removeItem(UPDATED_KEY);
+    return v && v !== APP_VERSION ? v : null;
+  } catch {
+    return null;
+  }
+}
 let installEvent: InstallPromptEvent | null = null;
 let started = false;
 
@@ -68,14 +119,20 @@ export async function startPwa() {
     updateSW = registerSW({
       immediate: true,
       onOfflineReady: () => set({ offlineReady: true }),
-      onNeedRefresh: () => set({ needRefresh: true }),
+      onNeedRefresh: onUpdateReady,
       onRegisteredSW: (_url, reg) => {
         if (!reg) return;
+        registration = reg;
         if (reg.active) set({ offlineReady: true });
-        // Look for a new version every hour while the app stays open.
-        setInterval(() => {
-          if (navigator.onLine) reg.update().catch(() => undefined);
-        }, 60 * 60 * 1000);
+        void checkForUpdate();
+        setInterval(() => void checkForUpdate(), 30 * 60 * 1000);
+        // Coming back to the app (unlocking the phone, switching apps) is when an iPhone user expects new features.
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') {
+            if (state.needRefresh && isIdle()) applyUpdate();
+            else void checkForUpdate();
+          }
+        });
       },
     });
   } catch {
@@ -85,6 +142,11 @@ export async function startPwa() {
 
 /** Activate the waiting version and reload. */
 export function applyUpdate() {
+  try {
+    localStorage.setItem(UPDATED_KEY, APP_VERSION);
+  } catch {
+    /* storage unavailable */
+  }
   if (updateSW) void updateSW(true);
   else window.location.reload();
 }

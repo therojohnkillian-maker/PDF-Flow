@@ -1,6 +1,6 @@
 import { RefreshCw, WifiOff, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { applyUpdate, dismissUpdate, usePwa } from '../../services/pwa/pwa';
+import { APP_VERSION, applyUpdate, dismissUpdate, takeUpdatedFrom, usePwa } from '../../services/pwa/pwa';
 import { useToast } from './Toast';
 import { kokoro } from '../../services/tts/kokoroClient';
 
@@ -16,6 +16,11 @@ export function PwaBanner() {
     // If Kokoro took the page down last time, say so once at launch.
     const notice = kokoro.getState().notice;
     if (notice) toast(notice, 'info');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (takeUpdatedFrom()) toast(`PageFlow updated to version ${APP_VERSION}.`, 'success');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

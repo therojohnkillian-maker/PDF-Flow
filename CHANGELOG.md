@@ -3,6 +3,7 @@
 Each version lives on its own branch, `release/vX.Y.Z`. Restore any version by deploying its branch (see RELEASING.md).
 
 ## 1.4.0 (`release/v1.4.0`)
+- Includes everything in 1.3.4.
 - Finding: the real model works in WebKit (Safari's engine) but WebAssembly runs at about 0.3–0.6× real time on every model format, single- or multi-threaded (benchmark on GitHub Actions). The iPhone wasn't hanging; it was slow.
 - Voices are listed as soon as the model loads; the speed test runs in the background ("measuring… 12 s").
 - Each step shows a live seconds counter ("Step: Running the model · 41 s").
@@ -10,6 +11,12 @@ Each version lives on its own branch, `release/vX.Y.Z`. Restore any version by d
 - Browser voices: Premium and Enhanced voices are labelled and listed first.
 - Real-model test on GitHub Actions in Chrome and WebKit (Safari's engine) with an iPhone 13 profile.
 - Every release branch and pull request runs the full browser test suite; the live site deploys only from `main` after the suite passes.
+
+## 1.3.4 (`release/v1.3.4`)
+- iPhone: pulling up at the bottom no longer leaves the app stuck with a blank strip under the tab bar. The hidden file input sat outside the scroll area, so the page itself could scroll 89 points on Home; the page is now locked and only the app's panes scroll.
+- Faster updates on iPhone: the app checks for a new version whenever it comes back to the foreground (and every 30 minutes). If nothing is in progress it switches to the new version at once; while reading or listening it offers Reload instead.
+- Settings → About shows the version, the last update check and a "Check for updates" button. A message confirms each update.
+- Release machinery from 1.4.0 (tests on every release branch, deploy gated on tests) and a new iPhone 14 test suite.
 
 ## 1.3.3 (`release/v1.3.3`)
 - iPhone voice previews: audio unlocked during the tap, clip reuse, cancelling stale previews, seconds counter, visible errors.

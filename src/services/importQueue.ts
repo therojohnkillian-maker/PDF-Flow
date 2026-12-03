@@ -120,6 +120,8 @@ export function dismissJob(id: string) {
   emit();
 }
 
+export const getImportJobs = () => jobs;
+
 export const isActive = (j: ImportJob) => j.stage === 'queued' || j.stage === 'reading' || j.stage === 'parsing' || j.stage === 'saving';
 
 export function useImportJobs(): ImportJob[] {
