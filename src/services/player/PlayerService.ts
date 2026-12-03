@@ -457,10 +457,15 @@ class PlayerService {
     const u = this.units[this.state.unitIndex];
     if (!u) return;
     let audio: GeneratedAudio;
+    // Only show "Preparing" when the next sentence is genuinely not ready. Prefetched sentences resolve at
+    // once, and flipping the status for a few milliseconds made the play button flash a spinner.
+    const showBusy = this.state.status === 'playing' ? setTimeout(() => {
+      if (token === this.token) this.set({ status: 'preparing' });
+    }, 400) : (this.set({ status: 'preparing' }), undefined);
     try {
-      this.set({ status: 'preparing' });
       audio = await this.getAudio(this.state.chapter, u);
     } catch (e) {
+      clearTimeout(showBusy);
       if (token !== this.token) return;
       if ((e as Error).message === 'cancelled') {
         this.cache.delete(this.currentKey());
@@ -469,6 +474,7 @@ class PlayerService {
       this.fail(`Narration failed: ${(e as Error).message}`);
       return;
     }
+    clearTimeout(showBusy);
     if (token !== this.token) return;
     const el = this.el();
     el.src = audio.url;

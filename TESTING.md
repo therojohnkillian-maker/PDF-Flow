@@ -86,6 +86,14 @@ Chrome with an iPhone 13 profile (iOS 26 Safari user agent, 390 px, touch) and W
 | "Use automatic again" leaves low-memory mode | ✅ |
 | No page errors | ✅ |
 
+## Smooth listening (`tests/e2e_listen_smooth.py`, 7 checks, all passing)
+Desktop listening page with a stand-in Kokoro voice, checked on every animation frame across several sentences.
+- No spinner and no "Preparing narration…" between sentences that are already prepared.
+- The Chapters panel stays in place as sentences of different lengths start and the speed figure changes from one digit to two.
+- The page itself doesn't scroll.
+- A sentence that isn't ready yet still shows the spinner.
+- Before the fix, the same test caught 3 spinner flashes and a 20 px jump.
+
 ## Offline use (`tests/e2e_offline.py`, 17 checks, all passing)
 
 Served from a `/PDF-Flow/` subpath, as on GitHub Pages, with the browser's network switched off after the first visit.

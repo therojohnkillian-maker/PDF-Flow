@@ -2,6 +2,12 @@
 
 Each version lives on its own branch, `release/vX.Y.Z`. Restore any version by deploying its branch (see RELEASING.md).
 
+## 1.4.1 (`release/v1.4.1`)
+- Listening: the play button no longer flashes a spinner and the status no longer flashes "Preparing narration…" between sentences. "Preparing" now appears only if the next sentence isn't ready after 0.4 s.
+- Listening: the page no longer jumps when a new sentence starts. The "Now speaking" card has a fixed height (long sentences scroll inside it), and the "Speed on this device" figure has a fixed width so it can't rewrap its line.
+- The chapter list scrolls to the current chapter without scrolling the page.
+- New test: `e2e_listen_smooth.py` watches every frame across several sentences.
+
 ## 1.4.0 (`release/v1.4.0`)
 - Includes everything in 1.3.4.
 - Finding: the real model works in WebKit (Safari's engine) but WebAssembly runs at about 0.3–0.6× real time on every model format, single- or multi-threaded (benchmark on GitHub Actions). The iPhone wasn't hanging; it was slow.
