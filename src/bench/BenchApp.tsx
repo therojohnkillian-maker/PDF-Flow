@@ -27,6 +27,10 @@ interface Result {
   waitS: number;
   error?: string;
   done: boolean;
+  /** Saved before loading starts; still set if the page closed mid-run (on iPhone, often out of memory). */
+  inProgress?: boolean;
+  /** Where a run stopped without finishing: how long it waited and the last step shown. */
+  unfinished?: { stage: 'load' | 'sentence'; sentence: number; waitedS: number; lastStep: string };
 }
 
 function loadResults(): Result[] {
@@ -93,7 +97,11 @@ function deviceName() {
   return /Mac/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : 'Computer';
 }
 
-function verdict(r: Result) {
+function verdict(r: Result, runningKey?: string | null) {
+  if (r.key === runningKey) return { text: 'Running…', tone: 'text-muted' };
+  if (r.inProgress) return r.key === runningKey ? { text: 'Running…', tone: 'text-muted' } : { text: 'Page closed before it finished', tone: 'text-danger' };
+  if (r.unfinished && r.sentences === 0)
+    return { text: `Didn't finish ${r.unfinished.stage === 'load' ? 'loading' : 'the first sentence'} in ${Math.round(r.unfinished.waitedS)} s`, tone: 'text-danger' };
   if (!r.done) return { text: 'Not finished', tone: 'text-muted' };
   if (r.steadySpeed >= 1.15 && r.pauses <= 1) return { text: 'Keeps up: no pauses', tone: 'text-primary' };
   if (r.steadySpeed >= 0.9) return { text: 'Nearly keeps up: occasional pauses', tone: 'text-ink' };
@@ -105,6 +113,13 @@ const fmt = (n: number, d = 1) => n.toFixed(d);
 function summaryText(results: Result[]) {
   const lines = [`PageFlow voice speed test · ${new Date().toLocaleString()} · ${deviceName()} · PageFlow ${__APP_VERSION__}`];
   for (const r of results) {
+    if (r.inProgress || (r.unfinished && r.sentences === 0)) {
+      const u = r.unfinished;
+      lines.push(
+        `- ${r.label} (${r.length}): ${verdict(r).text}.${r.inProgress ? ' The page closed or reloaded during the run (on iPhone this can mean it ran out of memory).' : ''}${u ? ` Waited ${fmt(u.waitedS)} s${u.stage === 'sentence' ? ` for sentence ${u.sentence}` : ' for the model to load'}. Last step: ${u.lastStep || 'none'}.` : ''}${r.load.loadMs ? ` Load ${fmt(r.load.loadMs / 1000)} s${r.load.fromStorage ? ' (saved copy)' : ' (download)'}.` : ''}${r.error && r.error !== 'Stopped.' ? ` Error: ${r.error}` : ''}`,
+      );
+      continue;
+    }
     lines.push(
       `- ${r.label} (${r.length}): ${verdict(r).text}. ${r.load.backend}. Load ${fmt(r.load.loadMs / 1000)} s${r.load.fromStorage ? ' (saved copy)' : ' (download)'}${r.load.savedNow === false && !r.load.fromStorage && r.engine === 'piper' ? ', not saved for next time' : ''}. First sentence ${fmt(r.firstMs / 1000)} s. Speed ${fmt(r.speed, 2)}× real time (after the first ${fmt(r.steadySpeed, 2)}×${r.modelSpeed ? `, model only ${fmt(r.modelSpeed, 2)}×` : ''}). Simulated listen: ${r.pauses} pauses, ${fmt(r.waitS)} s waiting over ${fmt(r.audioS)} s of speech. ${r.sentences} sentences.${r.error ? ` Error: ${r.error}` : ''}`,
     );
@@ -130,6 +145,7 @@ export function BenchApp() {
   const clips = useRef(new Map<string, string[]>());
   const audio = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState<string | null>(null);
+  const [runningKey, setRunningKey] = useState<string | null>(null);
 
   useEffect(() => {
     if (!running) return;
@@ -153,17 +169,29 @@ export function BenchApp() {
     const e: Engine = engine === 'kokoro' ? new KokoroEngine() : new PiperEngine(voice);
     eng.current = e;
     let load: LoadInfo | undefined;
-    const record = (error?: string, done = false) => {
-      if (!load) return;
-      const s = summarise(live);
-      const r: Result = { key, engine, label, length, at: Date.now(), device: deviceName(), load, ...s, error, done };
+    const runStart = performance.now();
+    let sentenceStart = runStart;
+    let current = 0;
+    let lastStep = '';
+    const empty = { sentences: 0, audioS: 0, firstMs: 0, speed: 0, steadySpeed: 0, pauses: 0, waitS: 0 };
+    const base = { key, engine, label, length, device: deviceName() };
+    // Saved before anything loads, so a page that iOS closes mid-run still leaves a record.
+    saveResult({ ...base, at: Date.now(), load: { loadMs: 0, fromStorage: false, backend: label }, ...empty, done: false, inProgress: true });
+    setResults(loadResults());
+    setRunningKey(key);
+    const record = (error?: string, done = false, unfinished?: Result['unfinished']) => {
+      const s = load ? summarise(live) : empty;
+      const r: Result = { ...base, at: Date.now(), load: load ?? { loadMs: 0, fromStorage: false, backend: label }, ...s, error, done, unfinished };
       saveResult(r);
       setResults(loadResults());
     };
     try {
       sentenceLabel.current = '';
       load = await e.load(
-        (st) => setStep(sentenceLabel.current ? `${sentenceLabel.current} · ${st}` : st),
+        (st) => {
+          lastStep = st;
+          setStep(sentenceLabel.current ? `${sentenceLabel.current} · ${st}` : st);
+        },
         (loaded, total) => setProg({ loaded, total }),
       );
       setProg(null);
@@ -172,6 +200,8 @@ export function BenchApp() {
         if (stopFlag.current) break;
         sentenceLabel.current = `Sentence ${i + 1} of ${live.length}`;
         setStep(sentenceLabel.current);
+        current = i + 1;
+        sentenceStart = performance.now();
         const clip = await e.generate(live[i].text);
         live[i] = { ...live[i], clip, readyAt: performance.now() - genStart };
         setRows([...live]);
@@ -184,17 +214,17 @@ export function BenchApp() {
     } catch (err) {
       sentenceLabel.current = '';
       const m = (err as Error).message;
-      if (load) record(m, false);
-      else {
-        const r: Result = { key, engine, label, length, at: Date.now(), device: deviceName(), load: { loadMs: 0, fromStorage: false, backend: engine }, sentences: 0, audioS: 0, firstMs: 0, speed: 0, steadySpeed: 0, pauses: 0, waitS: 0, error: m, done: false };
-        saveResult(r);
-        setResults(loadResults());
-      }
+      // Keep how long it waited and where it was, so a run that never finishes still says something.
+      const unfinished: Result['unfinished'] = load
+        ? { stage: 'sentence', sentence: current, waitedS: (performance.now() - sentenceStart) / 1000, lastStep }
+        : { stage: 'load', sentence: 0, waitedS: (performance.now() - runStart) / 1000, lastStep };
+      record(m, false, unfinished);
       setStep(m === 'Stopped.' ? 'Stopped' : `Error: ${m}`);
     } finally {
       e.dispose(); // free the model before anything else runs
       eng.current = null;
       setRunning(false);
+      setRunningKey(null);
     }
   };
 
@@ -320,7 +350,8 @@ export function BenchApp() {
         </div>
         {results.length === 0 && <p className="text-[13px] text-muted">No results yet. Run Piper, then Kokoro, and compare.</p>}
         {results.map((r) => {
-          const v = verdict(r);
+          const v = verdict(r, runningKey);
+          const measured = r.sentences > 0;
           return (
             <article key={r.key} className="flex flex-col gap-1.5 rounded-xl2 border border-line bg-surface p-4 text-[13px]" data-bench-result={r.engine}>
               <div className="flex items-baseline justify-between gap-3">
@@ -328,6 +359,16 @@ export function BenchApp() {
                 <span className={`shrink-0 font-semibold ${v.tone}`}>{v.text}</span>
               </div>
               <p className="text-muted">{r.load.backend}</p>
+              {r.unfinished && (
+                <p className="text-muted" data-bench-unfinished>
+                  Stopped after waiting {fmt(r.unfinished.waitedS)} s {r.unfinished.stage === 'load' ? 'for the model to load' : `for sentence ${r.unfinished.sentence}`}
+                  {r.unfinished.lastStep ? ` · last step: ${r.unfinished.lastStep}` : ''}.
+                </p>
+              )}
+              {r.inProgress && r.key !== runningKey && (
+                <p className="text-muted">The page closed or reloaded during this run. On iPhone that can mean it ran out of memory.</p>
+              )}
+              {measured && (
               <dl className="grid grid-cols-2 gap-x-4 gap-y-1">
                 <dt className="text-muted">Speed</dt>
                 <dd className="tabular-nums" data-bench-speed>{fmt(r.speed, 2)}× real time</dd>
@@ -346,10 +387,11 @@ export function BenchApp() {
                 <dt className="text-muted">Simulated listen</dt>
                 <dd className="tabular-nums">{r.pauses} pauses · {fmt(r.waitS)} s waiting</dd>
               </dl>
+              )}
               {r.engine === 'piper' && !r.load.fromStorage && r.load.savedNow === false && r.done && (
                 <p className="text-muted">This browser didn't save the voice, so it will download again next time.</p>
               )}
-              {r.error && <p className="text-danger">Error: {r.error}</p>}
+              {r.error && r.error !== 'Stopped.' && <p className="text-danger">Error: {r.error}</p>}
               {clips.current.has(r.key) && (
                 <button className="btn-soft self-start" onClick={() => play(r.key)}>{playing === r.key ? 'Stop' : 'Listen to this run'}</button>
               )}

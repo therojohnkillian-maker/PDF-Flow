@@ -5,7 +5,7 @@
 - Never writes PageFlow's Kokoro crash-guard keys.
 - The real Piper worker starts and reports a step (or a clear error), instead of a blank page.
 Run: PAGEFLOW_URL=http://localhost:4173/ PAGEFLOW_SUBDIR_URL=http://localhost:4174/PDF-Flow/ python3 tests/e2e_bench.py"""
-import os, time
+import os, re, time
 from playwright.sync_api import sync_playwright
 
 BASE = os.environ.get("PAGEFLOW_URL", "http://localhost:4173/")
@@ -15,7 +15,7 @@ os.makedirs(SHOTS, exist_ok=True)
 IPHONE_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Mobile/15E148 Safari/604.1"
 
 FAKES = """
-window.__live = 0; window.__maxLive = 0; window.__inits = [];
+window.__live = 0; window.__maxLive = 0; window.__inits = []; window.__hangGen = false; window.__hangLoad = false;
 const RealWorker = window.Worker;
 function wav(seconds, rate) {
   const n = Math.round(seconds * rate), buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
@@ -39,9 +39,11 @@ window.Worker = function (url, opts) {
         window.__inits.push(piper ? 'piper:' + msg.voiceId : 'kokoro:' + msg.device + ':' + msg.skipWarm);
         send({ type: 'log', step: piper ? 'Downloading the voice' : 'Loading model (wasm, q8)' });
         send({ type: 'progress', loaded: 50, total: 100 }, 100);
+        if (window.__hangLoad) return;  // like a model that never finishes loading
         if (piper) send({ type: 'ready', loadMs: 400, fromStorage: false, savedNow: true, isolated: false }, 300);
         else send({ type: 'ready', backend: 'wasm', voices: [] }, 300);
       } else if (msg.type === 'generate') {
+        if (window.__hangGen) { send({ type: 'log', step: 'Running the model' }, 10); return; }  // never finishes
         const secs = Math.max(1, msg.text.split(/\\s+/).length / 2.5);
         if (piper) send({ type: 'audio', id: msg.id, wav: wav(secs, 22050), seconds: secs, sampleRate: 22050, totalMs: secs * 250, modelMs: secs * 150, runs: 1 }, secs * 100);
         else {
@@ -132,6 +134,35 @@ with sync_playwright() as p:
     page.click("button:has-text('Stop')")
     page.wait_for_selector("[data-bench-step]:has-text('Stopped')", timeout=5000)
     check("Stop: ends the run and frees the engine", page.evaluate("window.__live") == 0)
+
+    # A Kokoro run that never finishes its first sentence (as on the iPhone): Stop keeps the wait and the step.
+    page.click("button[role=radio]:has-text('Kokoro')")  # the page starts on Piper after the reload above
+    page.click("button[role=radio]:has-text('Short')")
+    page.evaluate("window.__hangGen = true")
+    page.click("[data-bench-run]")
+    page.wait_for_selector("[data-bench-step]:has-text('Sentence 1 of 5 · Running the model')", timeout=10000)
+    check("stuck run: the card says it is running", "Running…" in page.inner_text("[data-bench-result=kokoro]"))
+    time.sleep(3.2)
+    page.click("button:has-text('Stop')")
+    page.wait_for_selector("[data-bench-unfinished]", timeout=5000)
+    card = page.inner_text("[data-bench-result=kokoro]")
+    check("stuck run: verdict says the first sentence didn't finish, with the time", re.search(r"Didn't finish the first sentence in [34] s", card) is not None, card.replace("\n", " ")[:160])
+    check("stuck run: no fake speed figures", "real time" not in card)
+    page.click("[data-bench-copy]")
+    time.sleep(0.3)
+    clip = page.evaluate("navigator.clipboard.readText()")
+    line = [l for l in clip.split("\n") if "Kokoro" in l][0]
+    check("stuck run: summary has the wait and the last step", re.search(r"Waited [34]\.\d s", line) is not None and "sentence 1" in line and "Last step: Running the model" in line and "0.00×" not in line, line[:200])
+
+    # The page closes mid-run (on iPhone: out of memory): the next visit says so.
+    page.evaluate("window.__hangGen = false; window.__hangLoad = true")
+    page.click("button[role=radio]:has-text('Piper')")
+    page.click("[data-bench-run]")
+    page.wait_for_selector("[data-bench-step]:has-text('Downloading the voice')", timeout=5000)
+    page.reload()
+    page.wait_for_selector("[data-bench-result=piper]", timeout=5000)
+    pcard = page.inner_text("[data-bench-result=piper]")
+    check("page closed mid-run: the next visit says so", "Page closed before it finished" in pcard and "ran out of memory" in pcard, pcard.replace("\n", " ")[:160])
     ctx.close()
 
     # 3. The real Piper worker starts (the download itself is blocked here) and reports where it got to.
