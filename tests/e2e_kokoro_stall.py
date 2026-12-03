@@ -54,7 +54,7 @@ window.Worker = function (url, opts) {
         setTimeout(() => send({ type: 'ready', backend: 'wasm', voices: [
           { id: 'af_heart', name: 'Heart', language: 'en-us', gender: 'Female', overallGrade: 'A' },
           { id: 'af_alloy', name: 'Alloy', language: 'en-us', gender: 'Female', overallGrade: 'C' } ] }), window.__workers > 1 ? 1500 : 200);
-        setTimeout(() => send({ type: 'speed', speed: 1.5 }), window.__workers > 1 ? 1600 : 300);
+        if (!msg.skipWarm) setTimeout(() => send({ type: 'speed', speed: 1.5 }), window.__workers > 1 ? 1600 : 300);  // phones skip the speed test
       } else if (msg.type === 'generate') { if (window.__freeze > 0 && !frozen) { window.__freeze--; frozen = true; } queue.push(msg); pump(); }
       else if (msg.type === 'cancel') { queue.length = 0; }
       else if (msg.type === 'ping') { if (!frozen && window.__freeze > 0) { window.__freeze--; frozen = true; } if (!frozen) send({ type: 'pong' }); }
@@ -183,6 +183,7 @@ with sync_playwright() as p:
     check("slow: after about 30 s the spinner stops and a choice is offered", 29 <= waited <= 34 and page.locator("[data-preview-busy]").count() == 0, f"{waited:.1f} s")
     page.screenshot(path=SHOTS + "stall-slow-capped.png")
     check("slow: offers 'Use iPhone voices instead'", page.locator("button:has-text('Use iPhone voices instead')").count() == 1)
+    check("slow: explains how to add iPhone Premium voices", "Spoken Content" in page.inner_text("[data-preview-capped]"))
     page.click("button:has-text('Keep waiting')")
     check("slow: Keep waiting brings the spinner back", page.locator("[data-preview-busy]").count() == 1)
     page.wait_for_function("window.__played.length >= 1", timeout=15000)

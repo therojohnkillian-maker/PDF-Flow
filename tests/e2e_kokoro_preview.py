@@ -54,8 +54,12 @@ window.Worker = function (url, opts) {
           { id: 'af_heart', name: 'Heart', language: 'en-us', gender: 'Female', overallGrade: 'A' },
           { id: 'af_alloy', name: 'Alloy', language: 'en-us', gender: 'Female', overallGrade: 'C' },
           { id: 'am_adam', name: 'Adam', language: 'en-us', gender: 'Male', overallGrade: 'F+' } ] }), 300);
-        setTimeout(() => { send({ type: 'warming' }); send({ type: 'log', step: 'Measuring speed with a test sentence', at: 1 }); }, 350);
-        setTimeout(() => send({ type: 'speed', speed: window.__speed || 1.2 }), 2500);
+        // Like the real worker: phones (skipWarm) get no background speed test.
+        window.__skipWarm = !!msg.skipWarm;
+        if (!msg.skipWarm) {
+          setTimeout(() => { send({ type: 'warming' }); send({ type: 'log', step: 'Measuring speed with a test sentence', at: 1 }); }, 350);
+          setTimeout(() => send({ type: 'speed', speed: window.__speed || 1.2 }), 2500);
+        }
       } else if (msg.type === 'generate') { queue.push(msg); pump(); }
       else if (msg.type === 'cancel') { queue.length = 0; }
     } };
@@ -76,13 +80,12 @@ with sync_playwright() as p:
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.goto(BASE + "#/settings")
 
-    # Loading shows the warm-up step, then the device speed.
+    # iPhone: no background speed test (it would hold up the first preview); speed comes from the first sentence.
     page.click("button:has-text('Load Kokoro voices')")
     page.wait_for_selector("button[aria-label='Preview Heart']", timeout=5000)
-    page.wait_for_selector("[data-kokoro-measuring]", timeout=3000)
-    check("voices are listed while the speed test is still running", page.locator("[data-kokoro-speed]").count() == 0)
-    page.wait_for_selector("[data-kokoro-speed]", timeout=10000)
-    check("Settings shows this device's speed", "1.2× real time" in page.inner_text("[data-kokoro-speed]"), page.inner_text("[data-kokoro-speed]"))
+    check("iPhone asks the worker to skip the speed test", page.evaluate("window.__skipWarm") is True)
+    time.sleep(1.0)
+    check("iPhone: no 'measuring…' speed test in front of the first preview", page.locator("[data-kokoro-measuring]").count() == 0 and page.locator("[data-kokoro-speed]").count() == 0)
 
     # Preview: generation takes a while; the counter runs; then the voice actually plays despite the iOS rule.
     page.locator("button[aria-label='Preview Heart']").tap()
@@ -94,6 +97,9 @@ with sync_playwright() as p:
     page.wait_for_selector("[data-preview-busy]", state="detached", timeout=10000)
     time.sleep(0.4)
     check("preview plays after generation, under the iOS audio rule", len(page.evaluate("window.__played")) == 1, page.evaluate("[window.__played.length, window.__blocked]"))
+    # 3 s of audio in 6 s of work = 0.5x.
+    sp_text = page.inner_text("[data-kokoro-speed]") if page.locator("[data-kokoro-speed]").count() else ""
+    check("iPhone: speed is shown after the first preview", "0.5×" in sp_text, sp_text)
 
     # Second tap on the same voice plays at once, with no new generation.
     page.wait_for_selector("button[aria-label='Preview Heart']", timeout=10000)  # first playback finished
@@ -131,7 +137,7 @@ with sync_playwright() as p:
 
     # Slow device: plain advice and a one-tap switch to browser voices; Premium voices listed first.
     sctx = b.new_context(service_workers="block", user_agent=IPHONE_UA, viewport={"width": 390, "height": 664}, is_mobile=True, has_touch=True)
-    sctx.add_init_script(IOS_AUDIO + FAKE_KOKORO + "window.__speed = 0.4;" + '''
+    sctx.add_init_script(IOS_AUDIO + FAKE_KOKORO + '''
       const vs = [{voiceURI:'v-basic', name:'Samantha', lang:'en-US', localService:true},
                   {voiceURI:'v-enh', name:'Daniel (Enhanced)', lang:'en-GB', localService:true},
                   {voiceURI:'v-prem', name:'Ava (Premium)', lang:'en-US', localService:true}];
@@ -141,9 +147,12 @@ with sync_playwright() as p:
     sp.on("pageerror", lambda e: errors.append(str(e)))
     sp.goto(BASE + "#/settings")
     sp.click("button:has-text('Load Kokoro voices')")
-    sp.wait_for_selector("[data-kokoro-slow]", timeout=10000)
+    sp.wait_for_selector("button[aria-label='Preview Heart']", timeout=5000)
+    # On iPhone the speed is known after the first preview (3 s of audio in 6 s = 0.5x).
+    sp.locator("button[aria-label='Preview Heart']").tap()
+    sp.wait_for_selector("[data-kokoro-slow]", timeout=15000)
     slow = sp.inner_text("[data-kokoro-slow]")
-    check("slow device: says Kokoro is slower than real time", "slower than real time" in slow and "0.4×" in slow)
+    check("slow device: says Kokoro is slower than real time", "slower than real time" in slow and "0.5×" in slow, slow[:80])
     check("slow device on iPhone: explains Premium/Enhanced voices", "Premium or Enhanced" in slow and "Spoken Content" in slow)
     sp.locator("[data-kokoro-slow]").scroll_into_view_if_needed()
     sp.screenshot(path=SHOTS + "p2-slow-device.png")
@@ -151,7 +160,22 @@ with sync_playwright() as p:
     sp.wait_for_selector("div[role=radiogroup][aria-label='Voices'] >> text=Ava", timeout=5000)
     rows = sp.locator("div[role=radiogroup][aria-label='Voices'] > div").all_inner_texts()
     check("browser voices: Premium first, then Enhanced", len(rows) >= 3 and "Ava" in rows[0] and "Premium" in rows[0] and "Daniel" in rows[1] and "Enhanced" in rows[1], [r.replace(chr(10), ' ')[:40] for r in rows[:3]])
+    check("browser voices: no 'add Premium voices' tip when they're installed", sp.locator("[data-premium-help]").count() == 0)
     sctx.close()
+
+    # iPhone with only standard voices: the voice list explains how to add Premium/Enhanced voices.
+    bctx = b.new_context(service_workers="block", user_agent=IPHONE_UA, viewport={"width": 390, "height": 664}, is_mobile=True, has_touch=True)
+    bctx.add_init_script('''localStorage.setItem('pageflow:settings', JSON.stringify({engine:'webspeech'}));
+      const vs = [{voiceURI:'v-basic', name:'Samantha', lang:'en-US', localService:true}];
+      Object.defineProperty(window, 'speechSynthesis', { value: { getVoices: () => vs, speak() {}, cancel() {}, pause() {}, resume() {}, addEventListener() {}, removeEventListener() {} }, configurable: true });
+      window.SpeechSynthesisUtterance = class { constructor(t) { this.text = t; } };''')
+    bp = bctx.new_page()
+    bp.on("pageerror", lambda e: errors.append(str(e)))
+    bp.goto(BASE + "#/settings")
+    bp.wait_for_selector("[data-premium-help]", timeout=5000)
+    tip = bp.inner_text("[data-premium-help]")
+    check("iPhone without Premium voices: explains how to add them", "No Premium or Enhanced voices" in tip and "Spoken Content" in tip, tip[:80])
+    bctx.close()
 
     check("no page errors", not errors, errors[:3])
     b.close()

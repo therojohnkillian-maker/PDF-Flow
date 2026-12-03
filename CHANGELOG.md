@@ -9,7 +9,8 @@ Each version lives on its own branch, `release/vX.Y.Z`. Restore any version by d
 - iPhone and low-memory devices skip the background speed test, which could hold up the first preview; speed is measured from the first real sentence instead.
 - The restart time limit has a 2-minute ceiling. A worker that has reported starting a sentence counts as working and gets that full ceiling instead of being restarted.
 - Removed the "usually takes 10 to 20 seconds" hint, which was never measured on a phone.
-- Tests: `e2e_kokoro_stall.py` adds a Kokoro that is slow but working, run with the real time limits (20 checks). `real_kokoro.py` no longer waits for a speed test on iPhone profiles.
+- iPhone: the 30-second card explains how to add Premium and Enhanced iPhone voices, and the iPhone voice list shows the same tip when none are installed. (With no speed test on iPhone, the slow-device card that carried this advice could otherwise never appear.)
+- Tests: `e2e_kokoro_stall.py` adds a Kokoro that is slow but working, run with the real time limits (21 checks). The stand-in workers now skip the speed test on iPhone like the real worker, and the iPhone checks in `e2e_kokoro_preview.py` were rewritten for that (19 checks). `real_kokoro.py` no longer waits for a speed test on iPhone profiles.
 
 ## 1.4.2 (`release/v1.4.2`)
 - Fix: a Kokoro voice preview could spin forever ("Generating preview… 354 s" on iPhone). Kokoro's worker had stopped answering, most likely because iOS stopped it while the app was in the background, and nothing noticed.
