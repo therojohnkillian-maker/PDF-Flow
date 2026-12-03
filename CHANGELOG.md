@@ -2,6 +2,17 @@
 
 Each version lives on its own branch, `release/vX.Y.Z`. Restore any version by deploying its branch (see RELEASING.md).
 
+## 1.5.0 (`release/v1.5.0`)
+- New: **Voice speed test** page (Settings › About › Voice speed test, or `bench.html`). It measures, on this device, how fast **Piper** and **Kokoro** make speech, and whether narration would keep up without pauses. It's a test page only: PageFlow itself still uses Kokoro and browser voices.
+  - One engine per run, each in its own worker that is closed when the run ends, so only one model is in memory at a time (two at once can crash an iPhone).
+  - The same text, split by PageFlow's own sentence splitter, goes to both engines. Short (5 sentences) or full page (about 25).
+  - Reports load time (download or saved copy), first sentence, speed in real time (overall, after the first sentence, and model only), and a simulated listen with the number of pauses and the time spent waiting. You can play each run back to compare the voices.
+  - Results are kept on the device and can be copied as text.
+  - Piper voices: Lessac, HFC female, Amy (US) and Alba (UK), 63 MB each, from `@mintplex-labs/piper-tts-web` with ONNX Runtime 1.18.0. Kokoro is loaded the same way PageFlow loads it on this device, but without touching PageFlow's Kokoro settings or crash guard.
+  - Piper is bundled only with the test page; the app's own bundle is unchanged.
+- The service worker no longer answers `bench.html` with the app.
+- Tests: `e2e_bench.py` (18 checks, including one with the service worker active). The real-model workflow also runs the test page with real Piper and Kokoro in Chrome and WebKit (iPhone 13 profile).
+
 ## 1.4.3 (`release/v1.4.3`)
 - iPhone report: a preview was still spinning after 109 s on 1.4.2, on a freshly started engine. That is not the frozen-in-background case 1.4.2 handles. Kokoro may simply be too slow on the phone, and a Kokoro preview has not yet been confirmed playing on the iPhone.
 - Previews stop spinning after 30 s and offer a choice: **Keep waiting**, or **Use iPhone voices instead** (browser voices on other devices). The preview keeps generating in the background and plays if it finishes.
