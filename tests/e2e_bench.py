@@ -106,6 +106,8 @@ with sync_playwright() as p:
 
     page.click("button[role=radio]:has-text('Kokoro')")
     page.click("[data-bench-run]")
+    page.wait_for_selector("[data-bench-step]:has-text('Sentence 1 of 5 · Running the model')", timeout=10000)
+    check("Kokoro: the step keeps the sentence number while the model runs", True)
     page.wait_for_selector("[data-bench-result=kokoro]", timeout=20000)
     page.wait_for_selector("[data-bench-step]:has-text('Done')", timeout=20000)
     kcard = page.inner_text("[data-bench-result=kokoro]")
@@ -138,7 +140,8 @@ with sync_playwright() as p:
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.goto(BASE + "bench.html")
     page.click("[data-bench-run]")
-    page.wait_for_function("/Downloading the voice|Error/.test(document.querySelector('[data-bench-step]')?.textContent || '')", timeout=20000)
+    # Here the download is blocked (an error); on GitHub it proceeds and the worker logs its own steps.
+    page.wait_for_function("(t => t && !t.startsWith('Starting'))((document.querySelector('[data-bench-step]')?.textContent || '').trim())", timeout=20000)
     check("real Piper worker starts and reports a step", True, page.inner_text("[data-bench-step]"))
     page.click("button:has-text('Stop')") if page.locator("button:has-text('Stop')").count() else None
     ctx.close()

@@ -11,7 +11,9 @@ Each version lives on its own branch, `release/vX.Y.Z`. Restore any version by d
   - Piper voices: Lessac, HFC female, Amy (US) and Alba (UK), 63 MB each, from `@mintplex-labs/piper-tts-web` with ONNX Runtime 1.18.0. Kokoro is loaded the same way PageFlow loads it on this device, but without touching PageFlow's Kokoro settings or crash guard.
   - Piper is bundled only with the test page; the app's own bundle is unchanged.
 - The service worker no longer answers `bench.html` with the app.
-- Tests: `e2e_bench.py` (18 checks, including one with the service worker active). The real-model workflow also runs the test page with real Piper and Kokoro in Chrome and WebKit (iPhone 13 profile).
+- First results, real models on GitHub's machines (short text): Piper 3.4–3.7× real time with no pauses, first sentence 1.2–1.4 s; Kokoro 0.40–0.49× with 4 pauses in 5 sentences, first sentence 10–13 s. In Safari's engine Piper's voice was not saved for next time (the package's storage doesn't work there), so it would download again each time; that needs fixing before Piper goes into PageFlow.
+- Test fixes: two checks in `e2e_loading.py` no longer fail when a fast machine finishes an import or opens a book before the check looks.
+- Tests: `e2e_bench.py` (19 checks, including one with the service worker active). The real-model workflow also runs the test page with real Piper and Kokoro in Chrome and WebKit (iPhone 13 profile).
 
 ## 1.4.3 (`release/v1.4.3`)
 - iPhone report: a preview was still spinning after 109 s on 1.4.2, on a freshly started engine. That is not the frozen-in-background case 1.4.2 handles. Kokoro may simply be too slow on the phone, and a Kokoro preview has not yet been confirmed playing on the iPhone.

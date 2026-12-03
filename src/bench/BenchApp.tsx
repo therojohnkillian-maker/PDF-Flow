@@ -125,6 +125,8 @@ export function BenchApp() {
   const [elapsed, setElapsed] = useState(0);
   const eng = useRef<Engine | null>(null);
   const stopFlag = useRef(false);
+  /** "Sentence 2 of 5" while generating, so engine log lines don't replace it. */
+  const sentenceLabel = useRef('');
   const clips = useRef(new Map<string, string[]>());
   const audio = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState<string | null>(null);
@@ -159,21 +161,28 @@ export function BenchApp() {
       setResults(loadResults());
     };
     try {
-      load = await e.load(setStep, (loaded, total) => setProg({ loaded, total }));
+      sentenceLabel.current = '';
+      load = await e.load(
+        (st) => setStep(sentenceLabel.current ? `${sentenceLabel.current} · ${st}` : st),
+        (loaded, total) => setProg({ loaded, total }),
+      );
       setProg(null);
       const genStart = performance.now();
       for (let i = 0; i < live.length; i++) {
         if (stopFlag.current) break;
-        setStep(`Sentence ${i + 1} of ${live.length}`);
+        sentenceLabel.current = `Sentence ${i + 1} of ${live.length}`;
+        setStep(sentenceLabel.current);
         const clip = await e.generate(live[i].text);
         live[i] = { ...live[i], clip, readyAt: performance.now() - genStart };
         setRows([...live]);
         record(undefined, false);
       }
+      sentenceLabel.current = '';
       clips.current.set(key, live.filter((r) => r.clip).map((r) => r.clip!.url));
       record(undefined, !stopFlag.current);
       setStep(stopFlag.current ? 'Stopped' : 'Done');
     } catch (err) {
+      sentenceLabel.current = '';
       const m = (err as Error).message;
       if (load) record(m, false);
       else {
