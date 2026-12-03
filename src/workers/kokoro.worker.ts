@@ -9,7 +9,7 @@ import { KokoroTTS } from 'kokoro-js';
 const MODEL_ID = 'onnx-community/Kokoro-82M-v1.0-ONNX';
 
 type InMsg =
-  | { type: 'init'; device: 'auto' | 'webgpu' | 'wasm'; dtype?: string }
+  | { type: 'init'; device: 'auto' | 'webgpu' | 'wasm'; dtype?: string; skipWarm?: boolean }
   | { type: 'generate'; id: number; text: string; voice: string }
   | { type: 'cancel' }
   | { type: 'ping' };
@@ -35,6 +35,8 @@ async function hasWebGPU(): Promise<boolean> {
 
 // Model sizes: fp32 (WebGPU) is about 326 MB, q8 (WebAssembly) about 92 MB.
 let dtypeOverride: string | undefined;
+/** Phones: skip the background speed test, so it can't hold up the first real request. */
+let skipWarm = false;
 
 async function load(device: 'auto' | 'webgpu' | 'wasm') {
   const useGpu = device === 'webgpu' || (device === 'auto' && (await hasWebGPU()));
@@ -81,6 +83,11 @@ async function load(device: 'auto' | 'webgpu' | 'wasm') {
   // Voices are usable now. The warm-up (first generation initialises everything, slow on phones) and
   // speed measurement run in the background; real requests queue behind it.
   post({ type: 'ready', backend, voices });
+  if (skipWarm) {
+    log('Ready (speed is measured from the first sentence)');
+    void pump();
+    return;
+  }
   busy = true;
   post({ type: 'warming' });
   let speed: number | undefined;
@@ -125,6 +132,7 @@ self.onmessage = async (e: MessageEvent<InMsg>) => {
     if (tts) return;
     try {
       dtypeOverride = msg.dtype;
+      skipWarm = !!msg.skipWarm;
       await load(msg.device);
     } catch (err) {
       post({ type: 'error', message: (err as Error)?.message ?? String(err) });

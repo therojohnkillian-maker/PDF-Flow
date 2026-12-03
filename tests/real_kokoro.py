@@ -73,11 +73,12 @@ with sync_playwright() as p:
             break
         if state["ready"]:
             ev("ready", "voices listed")
+            # On iPhone (1.4.3+) there is no background speed test: speed is measured from the first sentence.
             try:
-                page.wait_for_selector("[data-kokoro-speed]", timeout=180000)
+                page.wait_for_selector("[data-kokoro-speed]", timeout=5000 if DEVICE else 180000)
                 report["speed"] = page.inner_text("[data-kokoro-speed]")
             except Exception:
-                report["speed"] = "speed test did not finish in 180 s"
+                report["speed"] = "no speed test on iPhone (measured from the first sentence)" if DEVICE else "speed test did not finish in 180 s"
             ev("speed", report["speed"])
             break
         time.sleep(2)

@@ -19,7 +19,7 @@ IPHONE_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/
 # window.__freeze: how many of the next workers freeze (stop answering) once loaded. A frozen worker ignores
 # generate and ping, like a worker iOS stopped in the background.
 FAKE_KOKORO = """
-window.__workers = 0; window.__freeze = 0; window.__played = [];
+window.__workers = 0; window.__freeze = 0; window.__played = []; window.__genDelay = 300;
 const realPlay = HTMLMediaElement.prototype.play;
 HTMLMediaElement.prototype.play = function () {
   if (String(this.src).startsWith('blob:')) window.__played.push(this.src);
@@ -36,6 +36,7 @@ window.Worker = function (url, opts) {
   const pump = () => {
     if (busy || !queue.length || frozen) return;
     busy = true; const job = queue.shift();
+    send({ type: 'log', step: 'Running the model', at: 1 });  // as the real worker reports
     setTimeout(() => {
       busy = false;
       if (frozen) return;
@@ -43,7 +44,7 @@ window.Worker = function (url, opts) {
       for (let i = 0; i < samples.length; i++) samples[i] = Math.sin(i / 20) * 0.05;
       send({ type: 'audio', id: job.id, samples, sampleRate: 24000, genMs: 1000 });
       pump();
-    }, 300);
+    }, window.__genDelay);
   };
   const w = { onmessage: null, onerror: null, terminate() { dead = true; }, addEventListener() {}, removeEventListener() {},
     freeze() { frozen = true; },
@@ -67,9 +68,9 @@ results = []
 def check(name, cond, info=""):
     results.append((name, bool(cond))); print(("PASS " if cond else "FAIL ") + name + (" :: " + str(info) if info else ""))
 
-def new_page(b):
+def new_page(b, fast_timeout=True):
     ctx = b.new_context(service_workers="block", user_agent=IPHONE_UA, viewport={"width": 390, "height": 664}, is_mobile=True, has_touch=True, device_scale_factor=3)
-    ctx.add_init_script(FAKE_KOKORO + "localStorage.setItem('pageflow:kokoroGenTimeoutMs', '3000');")
+    ctx.add_init_script(FAKE_KOKORO + ("localStorage.setItem('pageflow:kokoroGenTimeoutMs', '3000');" if fast_timeout else ""))
     page = ctx.new_page()
     errs = []
     page.on("pageerror", lambda e: errs.append(str(e)))
@@ -151,10 +152,48 @@ with sync_playwright() as p:
     page.wait_for_function("window.__played.length >= 1", timeout=10000)
     page.evaluate("window.__last.freeze()")
     before = page.evaluate("window.__played.length")
-    page.wait_for_function("window.__workers >= 2", timeout=12000)
+    # The sentence in progress had reported "Running the model", so it gets the working allowance (4x the 3 s test limit).
+    page.wait_for_function("window.__workers >= 2", timeout=25000)
     page.wait_for_function(f"window.__played.length > {before + 1}", timeout=15000)
     status = page.inner_text("p[aria-live='polite']")
     check("narration: continues after a frozen worker is restarted", "Sentence" in status, status)
+    errors += errs; ctx.close()
+
+    # 4b. A slow sentence that has visibly started ("Running the model") is not mistaken for a frozen worker,
+    #     even past the normal limit (3 s here): it gets the longer ceiling for working workers.
+    ctx, page, errs = new_page(b)
+    load_kokoro(page)
+    page.evaluate("window.__genDelay = 7000")
+    page.click("button[aria-label='Preview Heart']")
+    page.wait_for_function("window.__played.length >= 1", timeout=12000)
+    check("working: a slow sentence that has started is not restarted", page.evaluate("window.__workers") == 1 and page.locator("text=Restarting Kokoro").count() == 0, page.evaluate("window.__workers"))
+    errors += errs; ctx.close()
+
+    # 5. Slow but alive, with the real time limits (no test override): a phone generating at about 0.1x.
+    #    The preview must not spin on: after 30 s it offers a choice, and it isn't restarted while working.
+    ctx, page, errs = new_page(b, fast_timeout=False)
+    load_kokoro(page)
+    page.evaluate("window.__genDelay = 40000")
+    t0 = time.time()
+    page.click("button[aria-label='Preview Heart']")
+    page.wait_for_selector("[data-preview-step]", timeout=12000)
+    check("slow: the hint shows what Kokoro is doing", "Kokoro:" in page.inner_text("[data-preview-hint]"), page.inner_text("[data-preview-hint]"))
+    page.wait_for_selector("[data-preview-capped]", timeout=35000)
+    waited = time.time() - t0
+    check("slow: after about 30 s the spinner stops and a choice is offered", 29 <= waited <= 34 and page.locator("[data-preview-busy]").count() == 0, f"{waited:.1f} s")
+    page.screenshot(path=SHOTS + "stall-slow-capped.png")
+    check("slow: offers 'Use iPhone voices instead'", page.locator("button:has-text('Use iPhone voices instead')").count() == 1)
+    page.click("button:has-text('Keep waiting')")
+    check("slow: Keep waiting brings the spinner back", page.locator("[data-preview-busy]").count() == 1)
+    page.wait_for_function("window.__played.length >= 1", timeout=15000)
+    check("slow: the preview plays when it is ready", True, f"{time.time() - t0:.1f} s")
+    check("slow: a working (slow) worker is not restarted", page.evaluate("window.__workers") == 1, page.evaluate("window.__workers"))
+    page.evaluate("window.__genDelay = 40000")
+    page.click("button[aria-label='Preview Alloy']")
+    page.wait_for_selector("[data-preview-capped]", timeout=35000)
+    page.click("button:has-text('Use iPhone voices instead')")
+    page.wait_for_function("JSON.parse(localStorage.getItem('pageflow:settings') || '{}').engine === 'webspeech'", timeout=3000)
+    check("slow: 'Use iPhone voices instead' switches to iPhone voices", page.locator("[data-preview-capped]").count() == 0)
     errors += errs; ctx.close()
 
     check("no page errors", not errors, errors)

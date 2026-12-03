@@ -94,12 +94,14 @@ Desktop listening page with a stand-in Kokoro voice, checked on every animation 
 - A sentence that isn't ready yet still shows the spinner.
 - Before the fix, the same test caught 3 spinner flashes and a 20 px jump.
 
-## Kokoro stops answering (`tests/e2e_kokoro_stall.py`, 12 checks, all passing)
+## Kokoro stops answering or is very slow (`tests/e2e_kokoro_stall.py`, 20 checks, all passing)
 iPhone 14 view, with a stand-in worker that can freeze the way a worker iOS stopped in the background does.
 - A frozen worker during a preview: "Restarting Kokoro…", the voice list stays on screen, a new worker starts and the preview plays.
 - Two stalls in a row: "Kokoro stopped responding on this device" and Try again (which works), with no spinner left.
 - Back from the background with a frozen idle worker: it is restarted quietly, and the next preview plays at once.
 - Narration continues after a frozen worker is restarted.
+- A slow sentence that has visibly started is not mistaken for a frozen worker.
+- Slow but working (about 0.1×, real time limits): the hint shows Kokoro's current step; after 30 s the spinner stops and offers Keep waiting or Use iPhone voices instead; Keep waiting plays the preview when ready; the worker is not restarted; Use iPhone voices switches the engine.
 
 ## Offline use (`tests/e2e_offline.py`, 17 checks, all passing)
 

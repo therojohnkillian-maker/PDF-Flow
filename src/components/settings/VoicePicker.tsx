@@ -13,6 +13,8 @@ import { Spinner } from '../audio/icons';
 const SILENT_WAV = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAACABAAZGF0YQAAAAA=';
 // Short, so a preview is quick even on a phone that generates speech slower than real time.
 const sample = (name: string) => `Hi, I'm ${name}. This is how I'll sound reading your book.`;
+/** After this long, stop the spinner and offer a choice instead of waiting on. */
+const PREVIEW_CAP_S = 30;
 
 /** Seconds since `since`, updated every second while `active`. */
 function useSecondsSince(since: number | undefined, active: boolean) {
@@ -119,6 +121,8 @@ export function VoicePicker() {
   const [previewBusy, setPreviewBusy] = useState(false);
   const [previewSecs, setPreviewSecs] = useState(0);
   const [previewMsg, setPreviewMsg] = useState<string | null>(null);
+  /** The user chose to keep waiting past the cap. */
+  const [previewPatient, setPreviewPatient] = useState(false);
   const audio = useRef<HTMLAudioElement | null>(null);
   // Clips already generated in this visit, so a second tap plays at once (and inside the tap, which iOS needs).
   const clips = useRef(new Map<string, string>());
@@ -127,6 +131,7 @@ export function VoicePicker() {
   useEffect(() => {
     if (!previewBusy) return;
     setPreviewSecs(0);
+    setPreviewPatient(false);
     const t = setInterval(() => setPreviewSecs((s) => s + 1), 1000);
     return () => clearInterval(t);
   }, [previewBusy]);
@@ -141,6 +146,8 @@ export function VoicePicker() {
   const accents = useMemo(() => [...new Set(voices.map((v) => v.accent))].sort(), [voices]);
   const filtered = voices.filter((v) => (gender === 'all' || v.gender === gender) && (accent === 'all' || v.accent === accent));
   const selectedId = showKokoro ? settings.kokoroVoice : settings.webVoiceURI;
+  const previewCapped = previewBusy && previewSecs >= PREVIEW_CAP_S && !previewPatient && !k.restarting;
+  const stepSecs = useSecondsSince(k.stepAt, previewBusy);
 
   const stopPreview = () => {
     previewToken.current++;
@@ -324,18 +331,37 @@ export function VoicePicker() {
                 ))}
               </select>
             )}
-            {previewBusy && (
+            {previewBusy && !previewCapped && (
               <span className="flex items-center gap-1.5 text-xs text-muted" data-preview-busy>
                 <Spinner size={12} /> {k.restarting ? 'Restarting Kokoro…' : 'Generating preview…'} {previewSecs > 1 ? `${previewSecs} s` : ''}
               </span>
             )}
           </div>
-          {previewBusy && (k.restarting || previewSecs >= 15) && (
+          {previewBusy && !previewCapped && (k.restarting || previewSecs >= 8) && (
             <p className="text-xs leading-relaxed text-muted" data-preview-hint>
               {k.restarting
-                ? 'Kokoro stopped responding (this can happen after the app has been in the background), so PageFlow is restarting it from the saved model. Your preview will play when it is ready.'
-                : 'Still working. On a phone a preview usually takes 10 to 20 seconds. If Kokoro has stopped responding, PageFlow restarts it automatically.'}
+                ? 'Kokoro stopped responding, so PageFlow is restarting it from the saved model. Your preview will play when it is ready.'
+                : 'Still working.'}{' '}
+              {/* The engine's current step, so a screenshot shows where it is. */}
+              {k.step && <span data-preview-step>Kokoro: {k.step}{stepSecs > 1 ? ` · ${stepSecs} s` : ''}.</span>}
             </p>
+          )}
+          {previewCapped && (
+            <div className="flex flex-col items-start gap-2 rounded-xl border border-line bg-bg p-3 text-xs leading-relaxed text-ink" role="status" data-preview-capped>
+              <p>
+                Kokoro hasn't finished this preview after {previewSecs} s.
+                {isAppleMobile() ? ' On this iPhone it may be too slow to use right now.' : ' It may be too slow on this device right now.'}
+                {k.step && <span className="text-muted"> Kokoro: {k.step}{stepSecs > 1 ? ` · ${stepSecs} s` : ''}.</span>}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button className="btn-soft" onClick={() => setPreviewPatient(true)}>Keep waiting</button>
+                {webSpeechSupported() && (
+                  <button className="btn-soft" onClick={() => { stopPreview(); update({ engine: 'webspeech' }); }}>
+                    {isAppleMobile() ? 'Use iPhone voices instead' : 'Use browser voices instead'}
+                  </button>
+                )}
+              </div>
+            </div>
           )}
           {previewMsg && !previewBusy && (
             <p className="text-xs leading-relaxed text-ink" role="status" data-preview-msg>
