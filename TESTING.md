@@ -105,6 +105,12 @@ iPhone 14 view, with a stand-in worker that can freeze the way a worker iOS stop
 - A slow sentence that has visibly started is not mistaken for a frozen worker.
 - Slow but working (about 0.1×, real time limits): the hint shows Kokoro's current step; after 30 s the spinner stops and offers Keep waiting or Use iPhone voices instead; Keep waiting plays the preview when ready; the worker is not restarted; Use iPhone voices switches the engine.
 
+## Voice speed test page (`tests/e2e_bench.py`, 24 checks, all passing)
+- With PageFlow's service worker active, Settings › About opens the test page, and reloading stays on it.
+- Piper then Kokoro, with stand-in workers: every sentence measured; result cards with speed, model-only speed and a verdict; Kokoro loads like PageFlow on iPhone (WebAssembly, no speed test); only one engine in memory at any time; nothing written to PageFlow's Kokoro keys; results copy and survive a reload; Stop frees the engine. A run that never finishes its first sentence: Stop records the wait and the last step, with no speed figures. A page closed mid-run is reported on the next visit.
+- The real Piper worker starts and reports a step (the download is blocked in the build environment).
+- With the real models: `tests/real_bench.py`, run by the Real Kokoro workflow on GitHub.
+
 ## Offline use (`tests/e2e_offline.py`, 17 checks, all passing)
 
 Served from a `/PDF-Flow/` subpath, as on GitHub Pages, with the browser's network switched off after the first visit.

@@ -238,6 +238,12 @@ function AboutPanel() {
           </button>
         )}
       </div>
+      <p className="mt-3 border-t border-line pt-3 text-[13px] text-muted">
+        <a href="./bench.html" className="font-medium text-primary underline-offset-2 hover:underline" data-bench-link>
+          Voice speed test
+        </a>{' '}
+        · measures how fast Kokoro and Piper make speech on this device.
+      </p>
     </Panel>
   );
 }

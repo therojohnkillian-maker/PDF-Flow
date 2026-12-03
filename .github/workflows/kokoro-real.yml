@@ -1,4 +1,5 @@
 name: Real Kokoro (Chrome and WebKit)
+# Also runs the voice speed test page (Piper and Kokoro) with the real models.
 
 # Downloads the real Kokoro model and generates speech, in Chrome and in WebKit (Safari's engine)
 # with an iPhone 13 profile. Informational: it depends on Hugging Face and doesn't gate deploys.
@@ -45,10 +46,23 @@ jobs:
           BROWSER: ${{ matrix.browser }}
           DEVICE: ${{ matrix.device }}
           REPORT: report.json
+      - name: Voice speed test page (real Piper, then Kokoro)
+        if: always()
+        run: |
+          curl -s -o /dev/null http://localhost:4173/ || (npx vite preview --port 4173 --strictPort >/tmp/preview2.log 2>&1 &)
+          for i in $(seq 1 30); do curl -s -o /dev/null http://localhost:4173/bench.html && break; sleep 1; done
+          python tests/real_bench.py
+        env:
+          PAGEFLOW_URL: http://localhost:4173/
+          BROWSER: ${{ matrix.browser }}
+          DEVICE: ${{ matrix.device }}
+          REPORT: bench-report.json
       - name: Upload report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: real-kokoro-${{ matrix.browser }}-${{ matrix.device == '' && 'desktop' || 'iphone13' }}
-          path: report.json
+          path: |
+            report.json
+            bench-report.json
           if-no-files-found: ignore
