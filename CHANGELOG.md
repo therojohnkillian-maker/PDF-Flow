@@ -10,11 +10,11 @@ Each version lives on its own branch, `release/vX.Y.Z`. Restore any version by d
   - The audio session is set to "playback" (iOS 16.4 and later), so audio is treated as media.
   - Paused by something else (a call, Siri, another app, headphones unplugged): the player and the lock screen show paused, and the lock-screen play button resumes.
   - The lock screen shows the chapter title, the author and the book, with chapter progress.
-  - The sleep timer checks its end time on every audio update and sentence, so it still stops on time when the phone delays timers.
+  - The sleep timer checks its end time on every audio update and sentence (also while silence loops), so it still stops on time when the phone delays timers.
   - The position is saved whenever PageFlow goes to the background.
   - If an engine can't start while PageFlow is in the background, narration pauses with a notice instead of switching to the browser voice (browser voices usually stop when the screen locks).
 - Not verified on a real iPhone: Playwright can't reproduce iOS suspending a backgrounded app. Browser voices (speech synthesis) are not expected to play in the background.
-- Tests: `e2e_background.py` (18 checks). All earlier suites pass unchanged.
+- Tests: `e2e_background.py` (19 checks). All earlier suites pass unchanged.
 
 ## 1.6.0 (`release/v1.6.0`)
 - **Reverted 1.5.0** (the voice speed test page). The live site was rolled back to 1.4.3 first, at the user's request.

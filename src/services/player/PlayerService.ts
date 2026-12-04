@@ -240,7 +240,10 @@ class PlayerService {
     if (this.unlocked) return;
     const el = this.el();
     el.src = SILENT_WAV;
-    el.play().then(() => el.pause()).catch(() => undefined);
+    el.play().then(() => {
+      this.ownPause();
+      el.pause();
+    }).catch(() => undefined);
     this.unlocked = true;
   }
 
@@ -254,10 +257,11 @@ class PlayerService {
         if (!this.keepAliveOn) this.onUnitEnded();
       });
       a.addEventListener('timeupdate', () => {
+        // Checked even while silence loops (no sentence ends then), so the sleep timer stops on time.
+        if (this.checkSleep()) return;
         if (this.keepAliveOn) return;
         if (playsClips(this.state.engine) && this.state.status === 'playing') {
           this.set({ elapsed: this.elapsedBefore(this.state.unitIndex) + a.currentTime });
-          this.checkSleep();
           if (performance.now() - this.lastPositionAt > 5000) this.updatePositionState();
         }
       });

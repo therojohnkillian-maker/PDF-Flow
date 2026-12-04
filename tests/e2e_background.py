@@ -169,6 +169,19 @@ with sync_playwright() as p:
     page.evaluate("window.__skip = 16 * 60 * 1000")  # 16 minutes pass without the timer firing
     page.wait_for_selector("button[aria-label='Play narration']", timeout=5000)
     check("sleep timer stops on time even when timers are frozen", page.locator("text=Sleep timer ended").count() >= 1)
+
+    # Sleep timer while silence loops (the next sentence takes longer than the timer): still stops on time.
+    page.evaluate("window.__skip = 0")
+    page.click("button[aria-label='Play narration']")
+    page.wait_for_function("document.querySelector('p[aria-live=\"polite\"]')?.textContent.includes('Sentence')", timeout=8000)
+    page.evaluate("window.__genDelay = 60000")  # the next sentence won't be ready: silence loops
+    page.locator("button:has-text('Sleep timer')").first.click()
+    page.locator("button:text-is('15 min')").first.click()
+    page.wait_for_function("window.__el && String(window.__el.src).startsWith('data:') && !window.__el.paused", timeout=8000)
+    page.evaluate("window.__skip = 16 * 60 * 1000")
+    page.wait_for_selector("button[aria-label='Play narration']", timeout=5000)
+    check("sleep timer stops on time while silence loops", page.locator("text=Sleep timer ended").count() >= 1 and page.evaluate("window.__el.paused"))
+    page.evaluate("window.__genDelay = 150; window.__skip = 0")
     errors += errs; ctx.close()
 
     # 5. In the background the engine fails: pause with a notice, no browser speech.

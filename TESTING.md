@@ -117,14 +117,14 @@ iPhone 14 view with stand-in workers.
 ## Piper and Kitten with the real models (`tests/real_engines.py`, GitHub Actions)
 In the built app, for Chrome desktop, Chrome iPhone 13 and WebKit iPhone 13: each engine downloads, speaks one sentence of real audio (length 2–9 s, not silent), then after a reload loads from the saved copy and speaks again. The saved-copy check is skipped only when the test browser itself keeps no Cache Storage across a reload (reported as INFO).
 
-## Background playback (`tests/e2e_background.py`, 18 checks, all passing)
+## Background playback (`tests/e2e_background.py`, 19 checks, all passing)
 iPhone 14 view, stand-in Piper worker, Media Session and audio session stand-ins. Can't reproduce iOS suspending the app; checks what PageFlow controls.
 - Audio session set to "playback"; lock screen shows the chapter title and the book; position state valid.
 - Slow sentence: silence (a `data:` clip) keeps the element playing; sampled every 50 ms, it is never paused or emptied while narrating; the sentence then plays.
 - Chapter boundary: the next chapter's first sentences are generated before the chapter ends; narration carries on with the element never stopping; the lock-screen title follows.
 - Paused by something else: player and lock screen show paused; lock-screen play resumes.
 - Lock-screen next: moves on and keeps playing without resetting the element.
-- Sleep timer stops on time with timers frozen (clock moved 16 minutes).
+- Sleep timer stops on time with timers frozen (clock moved 16 minutes), including while silence loops.
 - Engine fails while hidden: pauses with a notice; no browser speech.
 
 On the iPhone (not automatable): start Piper, lock the screen for 10 minutes or more across a chapter boundary; use the lock-screen pause, play, next and previous; take a call or play another app's audio and resume; repeat after switching to another app.
