@@ -9,7 +9,7 @@ import { TextCleaner, basic_english_tokenize } from '../services/tts/kitten/text
 import { TextPreprocessor } from '../services/tts/kitten/preprocess';
 import { phonemize } from '../services/tts/kitten/phonemizer';
 import { loadNpz } from '../services/tts/kitten/npz-loader';
-import { cachedFetch } from './modelCache';
+import { cachedFetch, installFetchCache } from './modelCache';
 
 type InMsg =
   | { type: 'init'; model?: string }
@@ -45,6 +45,11 @@ let config: { speed_priors?: Record<string, number>; voice_aliases?: Record<stri
 const cleaner = new TextCleaner();
 const pre = new TextPreprocessor({ remove_punctuation: false });
 
+// The ONNX Runtime WebAssembly files (from jsDelivr) are saved in Kitten's own cache too, so Kitten
+// works offline and removing another engine never breaks it.
+// (Model files are saved by cachedFetch, with progress; only the runtime goes through this wrapper.)
+const net = installFetchCache(KITTEN_CACHE, (u) => u.startsWith('https://cdn.jsdelivr.net/'));
+
 let queue: { id: number; text: string; voice: string }[] = [];
 let busy = false;
 
@@ -71,13 +76,14 @@ async function load(model: string) {
   ]);
   log(m.fromCache ? 'Loading the saved model' : 'Preparing the model');
   session = await ort.InferenceSession.create(new Uint8Array(m.buffer), { executionProviders: ['wasm'] });
+  await Promise.allSettled(net.saves);
   voices = await loadNpz(v.buffer);
   const available = VOICES.filter((x) => voices[(config.voice_aliases?.[x.id]) ?? x.key]);
   post({
     type: 'ready',
     backend: 'wasm',
     fromCache: m.fromCache && v.fromCache,
-    saveError: m.saveError ?? v.saveError,
+    saveError: m.saveError ?? v.saveError ?? net.saveError,
     voices: available.map((x) => ({ id: x.id, name: x.id, language: 'en-us', gender: x.gender })),
   });
 }

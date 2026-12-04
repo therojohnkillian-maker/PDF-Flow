@@ -65,3 +65,35 @@ export async function isCached(url: string, cacheName: string): Promise<boolean>
     return false;
   }
 }
+
+/**
+ * Route this worker's model and runtime downloads (Hugging Face, jsDelivr) through the Cache API, so
+ * they load from the device next time and work offline. Each engine keeps its own cache, so removing
+ * one engine's files never breaks another.
+ */
+export function installFetchCache(
+  cacheName: string,
+  cacheable: (url: string) => boolean = (u) => u.startsWith('https://huggingface.co/') || u.startsWith('https://cdn.jsdelivr.net/'),
+) {
+  const state = { downloadedModel: false, saveError: undefined as string | undefined, saves: [] as Promise<unknown>[] };
+  const realFetch = self.fetch.bind(self);
+  self.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (!cacheable(url)) return realFetch(input, init);
+    let cache: Cache | null = null;
+    try {
+      cache = await caches.open(cacheName);
+      const hit = await cache.match(url);
+      if (hit) return hit;
+    } catch {
+      cache = null;
+    }
+    const res = await realFetch(input, init);
+    if (res.ok && cache) {
+      if (url.endsWith('.onnx')) state.downloadedModel = true;
+      state.saves.push(cache.put(url, res.clone()).catch((e: Error) => (state.saveError = `${e?.name ?? 'Error'}: ${e?.message ?? e}`)));
+    }
+    return res;
+  };
+  return state;
+}

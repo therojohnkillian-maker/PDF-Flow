@@ -11,6 +11,7 @@
  */
 import * as ort from 'onnxruntime-web/wasm';
 import { TtsSession } from '@mintplex-labs/piper-tts-web';
+import { installFetchCache } from './modelCache';
 
 type InMsg =
   | { type: 'init'; voice: string }
@@ -39,28 +40,7 @@ try {
 }
 
 // Serve model and runtime downloads from the Cache API, and save them there the first time.
-const cacheable = (u: string) => u.startsWith('https://huggingface.co/') || u.startsWith('https://cdn.jsdelivr.net/');
-let downloaded = false;
-let saveError: string | undefined;
-let saves: Promise<unknown>[] = [];
-const realFetch = self.fetch.bind(self);
-self.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-  const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-  if (!cacheable(url)) return realFetch(input, init);
-  try {
-    const cache = await caches.open(PIPER_CACHE);
-    const hit = await cache.match(url);
-    if (hit) return hit;
-    const res = await realFetch(input, init);
-    if (res.ok) {
-      if (url.endsWith('.onnx')) downloaded = true;
-      saves.push(cache.put(url, res.clone()).catch((e: Error) => (saveError = `${e?.name ?? 'Error'}: ${e?.message ?? e}`)));
-    }
-    return res;
-  } catch {
-    return realFetch(input, init);
-  }
-};
+const net = installFetchCache(PIPER_CACHE);
 
 let session: TtsSession | null = null;
 let loadedVoice = '';
@@ -69,9 +49,9 @@ let busy = false;
 
 async function load(voice: string) {
   ort.env.wasm.numThreads = 1;
-  downloaded = false;
-  saveError = undefined;
-  saves = [];
+  net.downloadedModel = false;
+  net.saveError = undefined;
+  net.saves = [];
   log('Downloading the voice');
   // create() waits for the load the constructor starts (calling init() again would load the model twice).
   session = await TtsSession.create({
@@ -83,8 +63,8 @@ async function load(voice: string) {
     wasmPaths: { ...TtsSession.WASM_LOCATIONS, onnxWasm: `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/dist/` },
   });
   loadedVoice = voice;
-  await Promise.allSettled(saves); // finish saving before reporting ready
-  post({ type: 'ready', backend: 'wasm', fromCache: !downloaded, voice, saveError });
+  await Promise.allSettled(net.saves); // finish saving before reporting ready
+  post({ type: 'ready', backend: 'wasm', fromCache: !net.downloadedModel, voice, saveError: net.saveError });
 }
 
 /** Decode the package's 16-bit PCM WAV into float samples. */

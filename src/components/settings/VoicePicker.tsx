@@ -245,7 +245,7 @@ export function VoicePicker() {
         {(
           [
             { id: 'kokoro', on: showKokoro, pick: () => update({ engine: 'auto' }), icon: <Cpu size={15} />, name: 'Kokoro-82M', tag: 'Most natural', text: `Expressive neural voices generated on this device. Slow on phones. Downloads once (${sizeText}).` },
-            { id: 'piper', on: neuralChoice === 'piper', pick: () => update({ engine: 'piper' }), icon: <Zap size={15} />, name: 'Piper', tag: 'Fast', text: 'Clear neural voices that keep up on phones. 63 MB per voice, saved on this device.' },
+            { id: 'piper', on: neuralChoice === 'piper', pick: () => update({ engine: 'piper' }), icon: <Zap size={15} />, name: 'Piper', tag: 'Fast', text: 'Clear neural voices; the fastest engine here. 63 MB per voice, saved on this device.' },
             { id: 'kitten', on: neuralChoice === 'kitten', pick: () => update({ engine: 'kitten' }), icon: <Feather size={15} />, name: 'Kitten', tag: 'Smallest', text: 'A tiny neural model with 8 voices. 41 MB in total, saved on this device.' },
             { id: 'webspeech', on: settings.engine === 'webspeech', pick: () => update({ engine: 'webspeech' }), icon: <Globe size={15} />, name: 'Browser voices', tag: 'No download', text: `Voices built into your ${isAppleMobile() ? 'iPhone' : 'browser'}. Quality varies by device. ${webVoices.length ? `${webVoices.length} English voice${webVoices.length === 1 ? "" : "s"} found.` : webSpeechSupported() ? '' : 'Not available in this browser.'}`, disabled: !webSpeechSupported() },
           ] as const

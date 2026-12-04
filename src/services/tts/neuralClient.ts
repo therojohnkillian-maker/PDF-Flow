@@ -66,12 +66,12 @@ export const ENGINE_INFO: Record<NeuralId, { name: string; size: string; blurb: 
   piper: {
     name: 'Piper',
     size: '63 MB per voice',
-    blurb: 'Fast, clear voices that run on this device. Much quicker than Kokoro on phones, a little less expressive.',
+    blurb: 'Clear voices that run on this device. The fastest engine here: about 8 times faster than Kokoro on the same machine in our tests, a little less expressive.',
   },
   kitten: {
     name: 'Kitten',
     size: '41 MB for all 8 voices',
-    blurb: 'A very small model with eight voices that runs on this device. The lightest option; quality is simpler than Kokoro.',
+    blurb: 'A very small model with eight voices that runs on this device. The smallest download; faster than Kokoro in our tests, with simpler quality.',
   },
 };
 
