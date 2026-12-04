@@ -2,6 +2,20 @@
 
 Each version lives on its own branch, `release/vX.Y.Z`. Restore any version by deploying its branch (see RELEASING.md).
 
+## 1.7.0 (`release/v1.7.0`)
+- **Background playback**: narration keeps going when the screen locks or you switch app (Piper, Kitten and Kokoro).
+  - iOS keeps a web app running in the background only while its audio plays, so the audio element never stops between sentences now: if the next sentence isn't ready, a short silent clip loops on the same element until it is.
+  - The next chapter's first three sentences are prepared before the current chapter ends, so narration carries on into it without a gap. In the background PageFlow prepares 12 sentences ahead.
+  - Lock-screen next and previous swap the clip in place instead of resetting the audio element.
+  - The audio session is set to "playback" (iOS 16.4 and later), so audio is treated as media.
+  - Paused by something else (a call, Siri, another app, headphones unplugged): the player and the lock screen show paused, and the lock-screen play button resumes.
+  - The lock screen shows the chapter title, the author and the book, with chapter progress.
+  - The sleep timer checks its end time on every audio update and sentence, so it still stops on time when the phone delays timers.
+  - The position is saved whenever PageFlow goes to the background.
+  - If an engine can't start while PageFlow is in the background, narration pauses with a notice instead of switching to the browser voice (browser voices usually stop when the screen locks).
+- Not verified on a real iPhone: Playwright can't reproduce iOS suspending a backgrounded app. Browser voices (speech synthesis) are not expected to play in the background.
+- Tests: `e2e_background.py` (18 checks). All earlier suites pass unchanged.
+
 ## 1.6.0 (`release/v1.6.0`)
 - **Reverted 1.5.0** (the voice speed test page). The live site was rolled back to 1.4.3 first, at the user's request.
 - New voice engines you can download and use for narration: **Piper** and **Kitten**, next to Kokoro and browser voices.

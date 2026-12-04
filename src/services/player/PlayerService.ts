@@ -54,6 +54,25 @@ const SILENT_WAV = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAE
 
 const estimate = (text: string) => Math.max(0.6, text.length / CHARS_PER_SECOND);
 const unitKey = (c: number, b: number, s: number) => `${c}:${b}:${s}`;
+/** Sentences to prepare ahead while PageFlow is in the background (the screen is locked or another app is open). */
+const BACKGROUND_PREFETCH = 12;
+/** First sentences of the next chapter to prepare before the current chapter ends. */
+const NEXT_CHAPTER_PREFETCH = 3;
+const isHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
+
+/** One second of silence as a data: URL (8 kHz, about 21 KB), kept distinct from the blob: URLs of real sentences. */
+function silentDataUrl(): string {
+  const rate = 8000;
+  const bytes = new Uint8Array(44 + rate * 2);
+  const v = new DataView(bytes.buffer);
+  const str = (o: number, t: string) => [...t].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  str(0, 'RIFF'); v.setUint32(4, 36 + rate * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true);
+  v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, 'data'); v.setUint32(40, rate * 2, true);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return `data:audio/wav;base64,${btoa(bin)}`;
+}
 
 class PlayerService {
   private state: PlayerState = {
@@ -80,6 +99,22 @@ class PlayerService {
   private token = 0;
   private webHandle: { cancel: () => void } | null = null;
   private sleepTimer: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * Background playback. iOS keeps a web app (and its voice worker) running in the background only while
+   * audio is actually playing, so between sentences the audio element must never stop. When the next
+   * sentence isn't ready, it plays a short silent clip on a loop until it is.
+   */
+  private keepAliveOn = false;
+  private keepAliveUrl: string | null = null;
+  /** Sentences whose audio has finished generating (so they can start at once). */
+  private readyKeys = new Set<string>();
+  /**
+   * Set just before PageFlow itself pauses the element or swaps its clip (which fires a pause event),
+   * and cleared once audio is playing again. A pause event while it's clear came from outside.
+   */
+  private ownPausePending = false;
+  private backgroundSetUp = false;
+  private lastPositionAt = 0;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private unlocked = false;
   private pendingOffset = 0;
@@ -163,6 +198,7 @@ class PlayerService {
 
   private setLocation(loc: Loc) {
     if (!this.content) return;
+    const prevChapter = this.state.chapter;
     const chapter = Math.min(Math.max(loc.chapter, 0), this.content.chapters.length - 1);
     const ch = this.content.chapters[chapter];
     if (chapter !== this.state.chapter || !this.units.length) {
@@ -183,6 +219,8 @@ class PlayerService {
       total: this.units.reduce((n, u) => n + this.durationOf(chapter, u), 0),
       elapsed: this.elapsedBefore(idx),
     });
+    // The lock screen shows the chapter title.
+    if (chapter !== prevChapter && this.state.book) this.updateMediaSession();
     this.scheduleSave();
   }
 
@@ -212,9 +250,30 @@ class PlayerService {
       a.preload = 'auto';
       (a as HTMLAudioElement & { preservesPitch?: boolean; webkitPreservesPitch?: boolean }).preservesPitch = true;
       (a as HTMLAudioElement & { webkitPreservesPitch?: boolean }).webkitPreservesPitch = true;
-      a.addEventListener('ended', () => this.onUnitEnded());
+      a.addEventListener('ended', () => {
+        if (!this.keepAliveOn) this.onUnitEnded();
+      });
       a.addEventListener('timeupdate', () => {
-        if (playsClips(this.state.engine) && this.state.status === 'playing') this.set({ elapsed: this.elapsedBefore(this.state.unitIndex) + a.currentTime });
+        if (this.keepAliveOn) return;
+        if (playsClips(this.state.engine) && this.state.status === 'playing') {
+          this.set({ elapsed: this.elapsedBefore(this.state.unitIndex) + a.currentTime });
+          this.checkSleep();
+          if (performance.now() - this.lastPositionAt > 5000) this.updatePositionState();
+        }
+      });
+      // Paused by something else: a phone call, Siri, another app's audio, headphones unplugged.
+      a.addEventListener('playing', () => {
+        this.ownPausePending = false;
+      });
+      a.addEventListener('pause', () => {
+        if (a.ended || this.ownPausePending || !playsClips(this.state.engine)) return;
+        if (this.state.status !== 'playing' && this.state.status !== 'preparing') return;
+        this.keepAliveOn = false;
+        a.loop = false;
+        this.token++;
+        this.set({ status: 'paused' });
+        this.setMediaPlaying(false);
+        this.scheduleSave(true);
       });
       this.audio = a;
     }
@@ -224,6 +283,7 @@ class PlayerService {
   async play() {
     if (!this.content || !this.units.length) return;
     this.unlock();
+    this.setUpBackground();
     if (this.state.status === 'ended') this.jump({ chapter: 0, block: 0, sentence: 0 }, false);
     const token = ++this.token;
     this.set({ status: 'preparing', error: undefined });
@@ -256,6 +316,9 @@ class PlayerService {
 
   pause() {
     this.token++;
+    this.ownPause();
+    this.keepAliveOn = false;
+    if (this.audio) this.audio.loop = false;
     if (playsClips(this.state.engine)) this.audio?.pause();
     if (this.state.engine === 'webspeech') {
       this.webHandle?.cancel();
@@ -274,7 +337,10 @@ class PlayerService {
   /** Jump to a sentence. Keeps playing if narration was active. */
   jump(loc: Loc, keepPlaying = this.isActive()) {
     this.token++;
-    this.stopAudio();
+    // Continuing (e.g. next/previous from the lock screen): swap to silence instead of resetting the
+    // audio element, so iOS keeps PageFlow running while the new sentence is prepared.
+    if (keepPlaying && playsClips(this.state.engine) && this.state.status === 'playing' && this.audio && !this.audio.paused) this.startKeepAlive();
+    else this.stopAudio();
     this.cancelQueued();
     this.dropStalePromises();
     this.setLocation(loc);
@@ -389,11 +455,18 @@ class PlayerService {
       return;
     }
     const ms = minutes * 60_000;
-    this.sleepTimer = setTimeout(() => {
-      this.pause();
-      this.set({ sleepEndsAt: undefined, notice: 'Sleep timer ended. Narration paused.' });
-    }, ms);
+    // Timers can be delayed or frozen in the background, so the end time is also checked on every
+    // sentence and audio update; this timeout is only a backup.
+    this.sleepTimer = setTimeout(() => this.checkSleep(), ms);
     this.set({ sleepEndsAt: Date.now() + ms });
+  }
+  private checkSleep() {
+    const end = this.state.sleepEndsAt;
+    if (!end || Date.now() < end) return false;
+    this.clearSleep();
+    this.pause();
+    this.set({ sleepEndsAt: undefined, notice: 'Sleep timer ended. Narration paused.' });
+    return true;
   }
   private clearSleep() {
     if (this.sleepTimer) clearTimeout(this.sleepTimer);
@@ -429,6 +502,7 @@ class PlayerService {
         return choice;
       } catch (e) {
         if ((e as Error).message === 'unloaded') return null;
+        if (isHidden()) return this.pauseInBackground(`${name} stopped while PageFlow was in the background`);
         if (webSpeechSupported()) {
           this.set({ engine: 'webspeech', notice: `${name} could not start (${(e as Error).message}). Using your browser's voice instead.` });
           return 'webspeech';
@@ -443,6 +517,7 @@ class PlayerService {
       this.set({ engine: 'kokoro', notice: undefined });
       return 'kokoro';
     } catch (e) {
+      if (isHidden()) return this.pauseInBackground('Kokoro stopped while PageFlow was in the background');
       if (choice === 'auto' && webSpeechSupported()) {
         this.set({ engine: 'webspeech', notice: `Kokoro could not start (${(e as Error).message}). Using your browser's voice instead.` });
         return 'webspeech';
@@ -452,7 +527,27 @@ class PlayerService {
   }
 
   private fail(message: string): null {
+    if (this.keepAliveOn) this.stopKeepAlive();
     this.set({ status: 'error', error: message });
+    this.setMediaPlaying(false);
+    return null;
+  }
+
+  private stopKeepAlive() {
+    this.keepAliveOn = false;
+    this.ownPause();
+    if (this.audio) {
+      this.audio.loop = false;
+      this.audio.pause();
+    }
+  }
+
+  /** Browser voices usually stop when the screen locks, so don't fall back to them in the background. */
+  private pauseInBackground(why: string): null {
+    this.stopKeepAlive();
+    this.set({ status: 'paused', notice: `${why}. Open PageFlow and press play to continue.` });
+    this.setMediaPlaying(false);
+    this.scheduleSave(true);
     return null;
   }
 
@@ -472,8 +567,14 @@ class PlayerService {
             ? kitten.generate(u.text, this.settings.kittenVoice)
             : kokoro.generate(u.text, this.settings.kokoroVoice);
       p.then(
-        (a) => this.durations.set(key, a.duration),
-        () => this.cache.delete(key),
+        (a) => {
+          this.durations.set(key, a.duration);
+          if (this.cache.get(key) === p) this.readyKeys.add(key);
+        },
+        () => {
+          this.cache.delete(key);
+          this.readyKeys.delete(key);
+        },
       );
       this.cache.set(key, p);
       this.trimCache();
@@ -487,14 +588,52 @@ class PlayerService {
     // so pauses between sentences are rarer.
     const e = this.state.engine;
     const speed = e === 'piper' ? piper.getState().speed : e === 'kitten' ? kitten.getState().speed : kokoro.getState().speed;
-    const depth = speed !== undefined && speed < 1.5 ? 8 : PREFETCH;
+    let depth = speed !== undefined && speed < 1.5 ? 8 : PREFETCH;
+    // In the background, prepare further ahead so a slow moment never leaves a gap.
+    if (isHidden()) depth = Math.max(depth, BACKGROUND_PREFETCH);
     for (let i = start; i < Math.min(start + depth, this.units.length); i++) void this.getAudio(this.state.chapter, this.units[i]).catch(() => undefined);
+    // Near the end of the chapter, start on the next chapter's first sentences, so narration carries on
+    // into it without a gap.
+    if (this.content && this.settings.continuousPlayback && start + depth >= this.units.length) {
+      const next = this.state.chapter + 1;
+      if (next < this.content.chapters.length) {
+        for (const u of this.unitsOf(next).slice(0, NEXT_CHAPTER_PREFETCH)) void this.getAudio(next, u).catch(() => undefined);
+      }
+    }
+  }
+
+  private unitsOf(chapter: number): Unit[] {
+    const out: Unit[] = [];
+    this.content?.chapters[chapter]?.blocks.forEach((b, bi) => b.sentences.forEach((s, si) => out.push({ block: bi, sentence: si, text: s })));
+    return out;
+  }
+
+  /** Loop a short silent clip on the same (already unlocked) audio element until the next sentence is ready. */
+  private startKeepAlive() {
+    const el = this.el();
+    if (!this.keepAliveUrl) this.keepAliveUrl = silentDataUrl();
+    if (this.keepAliveOn && el.src === this.keepAliveUrl && !el.paused) return; // already running
+    this.ownPause();
+    this.keepAliveOn = true;
+    el.loop = true;
+    el.src = this.keepAliveUrl;
+    delete el.dataset.key;
+    el.playbackRate = 1;
+    void el.play().catch(() => undefined);
+  }
+
+  /** Mark the next pause event as PageFlow's own (pausing, or swapping the clip). */
+  private ownPause() {
+    this.ownPausePending = true;
   }
 
   private async playClip(token: number, offset = 0): Promise<void> {
     const u = this.units[this.state.unitIndex];
     if (!u) return;
     let audio: GeneratedAudio;
+    // Narration is continuing but this sentence isn't ready yet: keep the audio element playing (silence)
+    // so iOS doesn't suspend PageFlow while it's generated.
+    if (!this.readyKeys.has(this.currentKey()) && (this.keepAliveOn || this.state.status === 'playing') && this.unlocked) this.startKeepAlive();
     // Only show "Preparing" when the next sentence is genuinely not ready. Prefetched sentences resolve at
     // once, and flipping the status for a few milliseconds made the play button flash a spinner.
     const showBusy = this.state.status === 'playing' ? setTimeout(() => {
@@ -517,6 +656,9 @@ class PlayerService {
     clearTimeout(showBusy);
     if (token !== this.token) return;
     const el = this.el();
+    this.ownPause();
+    this.keepAliveOn = false;
+    el.loop = false;
     el.src = audio.url;
     el.dataset.key = this.currentKey();
     el.playbackRate = this.state.speed;
@@ -540,6 +682,7 @@ class PlayerService {
     el.playbackRate = this.state.speed; // some browsers reset rate on src change
     this.set({ status: 'playing', total: this.units.reduce((n, x) => n + this.durationOf(this.state.chapter, x), 0) });
     this.setMediaPlaying(true);
+    this.updatePositionState();
     this.prefetch();
   }
 
@@ -564,6 +707,7 @@ class PlayerService {
 
   private onUnitEnded() {
     if (this.state.status !== 'playing') return;
+    if (this.checkSleep()) return;
     const next = this.state.unitIndex + 1;
     const token = ++this.token;
     if (next < this.units.length) {
@@ -575,8 +719,10 @@ class PlayerService {
     }
     // End of chapter
     if (this.content && this.settings.continuousPlayback && this.state.chapter < this.content.chapters.length - 1) {
+      const finished = this.state.chapter;
       this.setLocation({ chapter: this.state.chapter + 1, block: 0, sentence: 0 });
-      this.clearCache();
+      // Free the finished chapter's audio but keep the next chapter's sentences that are already prepared.
+      this.dropChapter(finished);
       if (playsClips(this.state.engine)) void this.playClip(token);
       else this.playWeb(token);
     } else {
@@ -592,7 +738,10 @@ class PlayerService {
   }
 
   private stopAudio() {
+    this.keepAliveOn = false;
+    this.ownPause();
     if (this.audio) {
+      this.audio.loop = false;
       this.audio.pause();
       this.audio.removeAttribute('src');
       delete this.audio.dataset.key;
@@ -611,7 +760,10 @@ class PlayerService {
         () => (settled = true),
       );
       queueMicrotask(() => {
-        if (!settled) this.cache.delete(key);
+        if (!settled) {
+          this.cache.delete(key);
+          this.readyKeys.delete(key);
+        }
       });
     }
   }
@@ -623,6 +775,7 @@ class PlayerService {
       if (key === this.currentKey()) continue;
       this.cache.get(key)?.then((a) => URL.revokeObjectURL(a.url), () => undefined);
       this.cache.delete(key);
+      this.readyKeys.delete(key);
     }
   }
 
@@ -637,6 +790,18 @@ class PlayerService {
     this.cancelQueued();
     this.cache.forEach((p) => p.then((a) => URL.revokeObjectURL(a.url), () => undefined));
     this.cache.clear();
+    this.readyKeys.clear();
+  }
+
+  /** Free one chapter's audio (after it finished), keeping everything else that is prepared or queued. */
+  private dropChapter(chapter: number) {
+    const prefix = `${chapter}:`;
+    for (const [key, p] of [...this.cache]) {
+      if (!key.startsWith(prefix)) continue;
+      p.then((a) => URL.revokeObjectURL(a.url), () => undefined);
+      this.cache.delete(key);
+      this.readyKeys.delete(key);
+    }
   }
 
   // ---------- Persistence ----------
@@ -689,9 +854,9 @@ class PlayerService {
     if (!ms || !this.state.book) return;
     try {
       ms.metadata = new MediaMetadata({
-        title: this.state.book.title,
+        title: this.state.chapterTitle || this.state.book.title,
         artist: this.state.book.author,
-        album: 'PageFlow',
+        album: this.state.book.title,
         artwork: this.state.book.coverUrl ? [{ src: this.state.book.coverUrl, sizes: '360x540', type: 'image/jpeg' }] : [],
       });
       ms.setActionHandler('play', () => void this.play());
@@ -707,6 +872,47 @@ class PlayerService {
   private setMediaPlaying(playing: boolean) {
     const ms = (navigator as Navigator & { mediaSession?: MediaSession }).mediaSession;
     if (ms) ms.playbackState = playing ? 'playing' : 'paused';
+    this.updatePositionState();
+  }
+
+  /** Lock-screen progress for the current chapter (estimated where sentences aren't generated yet). */
+  private updatePositionState() {
+    this.lastPositionAt = performance.now();
+    const ms = (navigator as Navigator & { mediaSession?: MediaSession }).mediaSession;
+    if (!ms?.setPositionState) return;
+    const duration = Math.max(1, this.state.total || 1);
+    const position = Math.min(Math.max(0, this.state.elapsed || 0), duration);
+    const playbackRate = this.state.speed > 0 ? this.state.speed : 1;
+    try {
+      ms.setPositionState({ duration, position, playbackRate });
+    } catch {
+      /* optional */
+    }
+  }
+
+  /**
+   * Once, on the first play: ask iOS to treat PageFlow as media playback (keeps playing with the silent
+   * switch on and in the background, iOS 16.4+), and save the position whenever PageFlow is hidden,
+   * because iOS may close a backgrounded web app.
+   */
+  private setUpBackground() {
+    const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+    if (session && session.type !== 'playback') {
+      try {
+        session.type = 'playback';
+      } catch {
+        /* not supported */
+      }
+    }
+    if (this.backgroundSetUp || typeof document === 'undefined') return;
+    this.backgroundSetUp = true;
+    document.addEventListener('visibilitychange', () => {
+      if (isHidden()) {
+        this.scheduleSave(true);
+        if (this.isActive() && playsClips(this.state.engine)) this.prefetch();
+      }
+    });
+    window.addEventListener('pagehide', () => this.scheduleSave(true));
   }
 }
 
