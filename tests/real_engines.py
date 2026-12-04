@@ -18,7 +18,15 @@ def transcribe(path):
         if _whisper is None:
             from faster_whisper import WhisperModel
             _whisper = WhisperModel("tiny.en", device="cpu", compute_type="int8")
-        segs, _ = _whisper.transcribe(path, language="en", beam_size=1)
+        # Read the 16-bit PCM WAV directly and resample to 16 kHz (avoids PyAV's file decoder).
+        import wave
+        import numpy as np
+        with wave.open(path, "rb") as w:
+            rate = w.getframerate()
+            pcm = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
+        n = int(len(pcm) * 16000 / rate)
+        audio = np.interp(np.linspace(0, len(pcm) - 1, n), np.arange(len(pcm)), pcm).astype(np.float32)
+        segs, _ = _whisper.transcribe(audio, language="en", beam_size=1)
         return " ".join(x.text for x in segs).strip()
     except ImportError:
         return None
