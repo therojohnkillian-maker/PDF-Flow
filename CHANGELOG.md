@@ -2,6 +2,19 @@
 
 Each version lives on its own branch, `release/vX.Y.Z`. Restore any version by deploying its branch (see RELEASING.md).
 
+## 1.6.0 (`release/v1.6.0`)
+- **Reverted 1.5.0** (the voice speed test page). The live site was rolled back to 1.4.3 first, at the user's request.
+- New voice engines you can download and use for narration: **Piper** and **Kitten**, next to Kokoro and browser voices.
+  - Settings › Narration: four engine cards. Piper and Kitten each have a download button with progress, a status card (ready, loaded from this device, speed on this device), their voices and previews.
+  - Piper: five voices (HFC Female, Amy, Alba, HFC Male, Ryan), 63 MB each, downloaded when first used or previewed. Kitten: one 41 MB model (0.8 micro) with eight voices.
+  - The listening page's voice switcher offers all four engines and their voices; switching mid-listen restarts the sentence in the new voice.
+  - Only one voice model is kept in memory; choosing or previewing an engine frees the others. Stopping Kokoro on purpose clears its crash marker.
+  - Downloads are saved with the Cache API (works in Safari), so they load from the device and work offline. If saving fails, the status card says so.
+  - If Piper or Kitten can't start, narration uses the browser voice and says why.
+  - Storage lists Kokoro, Piper and Kitten separately, each with Remove.
+- Real models checked on GitHub (Chrome and WebKit with the iPhone 13 profile): both speak real audio; WebKit speed for one sentence: Piper about 4× real time, Kitten about 2×. `tests/real_engines.py` runs in the Real Kokoro workflow and must pass.
+- Tests: `e2e_engines.py` (20 checks). All earlier suites pass unchanged.
+
 ## 1.4.3 (`release/v1.4.3`)
 - iPhone report: a preview was still spinning after 109 s on 1.4.2, on a freshly started engine. That is not the frozen-in-background case 1.4.2 handles. Kokoro may simply be too slow on the phone, and a Kokoro preview has not yet been confirmed playing on the iPhone.
 - Previews stop spinning after 30 s and offer a choice: **Keep waiting**, or **Use iPhone voices instead** (browser voices on other devices). The preview keeps generating in the background and plays if it finishes.

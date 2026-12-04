@@ -105,6 +105,18 @@ iPhone 14 view, with a stand-in worker that can freeze the way a worker iOS stop
 - A slow sentence that has visibly started is not mistaken for a frozen worker.
 - Slow but working (about 0.1×, real time limits): the hint shows Kokoro's current step; after 30 s the spinner stops and offers Keep waiting or Use iPhone voices instead; Keep waiting plays the preview when ready; the worker is not restarted; Use iPhone voices switches the engine.
 
+## Piper and Kitten (`tests/e2e_engines.py`, 20 checks, all passing)
+iPhone 14 view with stand-in workers.
+- Settings shows four engines; Piper offers "Download HFC Female (63 MB)", lists five voices (no Lessac), downloads and is ready; previewing another Piper voice loads that voice and plays.
+- Kitten offers one 41 MB download, lists eight voices, and previewing it frees Piper.
+- Narration with Piper moves through sentences; switching to Kitten from the listening page's voice switcher continues narration with only one model in memory.
+- Kokoro stopped mid-load by choosing Piper: its loading marker is cleared and, after a reload, it isn't blocked or put in safe mode.
+- Kitten failing to start falls back to the browser voice and says why.
+- Storage lists Piper and Kitten separately; Amy shows as saved; Remove deletes Piper's files and keeps Kitten's.
+
+## Piper and Kitten with the real models (`tests/real_engines.py`, GitHub Actions)
+In the built app, for Chrome desktop, Chrome iPhone 13 and WebKit iPhone 13: each engine downloads, speaks one sentence of real audio (length 2–9 s, not silent), then after a reload loads from the saved copy and speaks again. The saved-copy check is skipped only when the test browser itself keeps no Cache Storage across a reload (reported as INFO).
+
 ## Offline use (`tests/e2e_offline.py`, 17 checks, all passing)
 
 Served from a `/PDF-Flow/` subpath, as on GitHub Pages, with the browser's network switched off after the first visit.
