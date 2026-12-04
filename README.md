@@ -75,6 +75,17 @@ Because the summaries quote the book's own sentences, they never invent facts. T
 9. **Voice previews on iOS.** iOS only lets audio start inside a tap, but generation finishes seconds later. The preview starts a silent clip during the tap so the same audio element may play the voice afterwards, keeps generated clips for instant replay, and cancels a previous preview's queued generation.
 10. If Kokoro can't start (no WebGPU or WebAssembly, the download is blocked, or the device runs out of memory), PageFlow switches to the Web Speech API and says so. In Settings you can choose to show an error instead.
 
+### Background playback (1.7.0)
+
+Narration keeps playing when the screen locks or another app is open, as long as the engine generates audio clips (Piper, Kitten, Kokoro).
+
+- iOS keeps a web app and its workers running in the background only while audio is playing. `PlayerService` therefore never lets the audio element stop between sentences: when the next sentence isn't ready it loops one second of silence (a `data:` URL) on the same, already unlocked element, and swaps the sentence in when it's ready.
+- It prepares the next chapter's first sentences before the current chapter ends (`NEXT_CHAPTER_PREFETCH`) and 12 sentences ahead while hidden (`BACKGROUND_PREFETCH`).
+- Lock-screen next/previous swap the clip in place (no element reset). `navigator.audioSession.type = 'playback'` where supported (iOS 16.4+).
+- Pause events PageFlow didn't cause (calls, Siri, other apps, headphones) update the player and the lock screen; the lock-screen play resumes.
+- Media Session: chapter title, author and book, chapter position state. The sleep timer checks its stored end time on every audio update. The position is saved on `visibilitychange` (hidden) and `pagehide`.
+- While hidden, an engine that can't start pauses narration with a notice instead of falling back to browser speech, which usually stops when the screen locks.
+
 ### Piper and Kitten (1.6.0)
 
 Settings › Narration offers four engines: **Kokoro**, **Piper**, **Kitten** and **Browser voices**. The listening page's voice switcher offers the same four.
@@ -196,6 +207,7 @@ PAGEFLOW_URL=http://localhost:4174/PDF-Flow/ PAGEFLOW_SAMPLES=/tmp/pageflow-samp
 - **Storage** is per browser and per device, with no sync. Browsers may evict data under storage pressure; PageFlow asks for persistent storage to reduce this.
 - **Offline** needs one online visit first, and Kokoro needs one online narration to download. A new version appears after you choose Reload; until then the cached version keeps running.
 - **Scanned PDFs** have no text, so they can't be narrated or searched yet.
+- **Background playback** is built for iOS's rules but can't be reproduced in Playwright; it needs checking on the iPhone (lock the screen across a chapter boundary, use the lock-screen controls, take a call). Browser voices are not expected to play in the background.
 - **Piper and Kitten** have been checked with the real models in Chrome and in Playwright's WebKit (iPhone 13 profile) on GitHub, not on a real iPhone. In Playwright's WebKit their saved downloads were not found after a reload; this needs checking on the iPhone (the status card says "Loaded from this device" when the saved copy is used).
 - **Piper voice licences** vary by voice (each voice keeps the licence of its recordings). Check each voice's MODEL_CARD on Hugging Face before redistributing.
 
