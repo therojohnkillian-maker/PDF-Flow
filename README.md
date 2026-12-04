@@ -84,7 +84,8 @@ Settings › Narration offers four engines: **Kokoro**, **Piper**, **Kitten** an
 - Both keep their downloads in the Cache API (`piper-voices`, `kitten-tts`), which works in Safari, and use one thread (GitHub Pages can't enable threads). If a download can't be saved, the status card says so.
 - **One model in memory at a time.** Choosing or previewing an engine frees the others (`src/services/tts/engines.ts`). Stopping Kokoro on purpose clears its crash marker, so it isn't treated as a crash.
 - If Piper or Kitten can't start, narration uses the browser voice and says why.
-- Real-model results on GitHub's machines (WebKit, iPhone 13 profile, one sentence): Piper about 4× real time, Kitten about 2×, Kokoro about 0.4×. These are not iPhone measurements.
+- Real-model results on GitHub's machines (WebKit, iPhone 13 profile, one sentence): Piper 2.7–4× real time, Kitten 1.7–2×, Kokoro about 0.4×. A Whisper transcript confirms the words. These are not iPhone measurements.
+- Offline: checked in Chrome with the download hosts blocked. Piper's phonemizer data is loaded with XMLHttpRequest, so the Piper worker also answers those requests from its cache.
 - Storage lists each engine's saved files separately, with Remove.
 
 Only voices the active engine actually reports are listed. Kokoro's voices appear after the model loads. Browser voices depend on your device. Most browsers don't report a voice's gender, so PageFlow doesn't guess it.

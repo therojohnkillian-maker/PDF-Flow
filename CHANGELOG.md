@@ -12,7 +12,13 @@ Each version lives on its own branch, `release/vX.Y.Z`. Restore any version by d
   - Downloads are saved with the Cache API (works in Safari), so they load from the device and work offline. If saving fails, the status card says so.
   - If Piper or Kitten can't start, narration uses the browser voice and says why.
   - Storage lists Kokoro, Piper and Kitten separately, each with Remove.
-- Real models checked on GitHub (Chrome and WebKit with the iPhone 13 profile): both speak real audio; WebKit speed for one sentence: Piper about 4× real time, Kitten about 2×. `tests/real_engines.py` runs in the Real Kokoro workflow and must pass.
+- Real models checked on GitHub (Chrome desktop, Chrome and WebKit with the iPhone 13 profile), in `tests/real_engines.py`, which must pass:
+  - A Whisper transcript of each engine's audio matches the sentence (Kitten 100%, Piper 87–100%), so the words are right, not just the volume.
+  - WebKit speed for one sentence: Piper 2.7–4× real time, Kitten 1.7–2×. Kitten speaks more slowly (about 1.9 words per second against Piper's 3.8), which is its natural pace.
+  - In Chrome: each engine's model and runtime files are in its own Cache API store (nothing in Piper's file storage), and with the download hosts blocked both engines reload and speak from the saved copy.
+  - Playwright's WebKit keeps no Cache Storage across a reload (even a 1 KB entry), so the saved-copy check can't run there; it needs confirming on the iPhone.
+- Piper's phonemizer data (loaded with XMLHttpRequest) is cached too, so Piper works offline; Kitten keeps its runtime files in its own cache, so removing Kokoro doesn't break it.
+- The engine descriptions only claim what was measured ("about 8 times faster than Kokoro on the same machine").
 - Tests: `e2e_engines.py` (20 checks). All earlier suites pass unchanged.
 
 ## 1.4.3 (`release/v1.4.3`)
