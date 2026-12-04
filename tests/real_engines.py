@@ -47,6 +47,24 @@ with sync_playwright() as p:
     page.on("pageerror", lambda e: print("[pageerror]", str(e)[:200], flush=True))
     page.on("console", lambda m: m.type == "error" and print("[console]", m.text[:200], flush=True))
     tag = f"{BROWSER} {DEVICE or 'desktop'}"
+    # Does this browser keep Cache Storage across a reload at all (from the page, and from a worker)?
+    PROBE = '''async (phase) => {
+      const url = location.origin + '/__probe.bin';
+      const main = await caches.open('probe-main');
+      if (phase === 'put') await main.put(url, new Response(new Uint8Array(1000)));
+      const mainHit = !!(await main.match(url));
+      const src = `self.onmessage = async (e) => { const c = await caches.open('probe-worker'); if (e.data === 'put') await c.put('${url}', new Response(new Uint8Array(1000))); self.postMessage(!!(await c.match('${url}'))); };`;
+      const w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+      const workerHit = await new Promise((r) => { w.onmessage = (e) => r(e.data); w.postMessage(phase); });
+      w.terminate();
+      return { mainHit, workerHit, cacheNames: await caches.keys() };
+    }'''
+    page.goto(BASE)
+    before = page.evaluate(PROBE, "put")
+    page.reload()
+    after = page.evaluate(PROBE, "check")
+    print(f"PROBE {tag}: after put {before}; after reload {after}", flush=True)
+    probe_persists = after["mainHit"] and after["workerHit"]
     for engine, voice in ENGINES:
         page.goto(BASE)
         page.wait_for_function("!!window.__pageflowEngines", timeout=20000)
@@ -66,7 +84,10 @@ with sync_playwright() as p:
         r2 = page.evaluate(SPEAK, [engine, voice, TEXT])
         print(f"RESULT {tag} {engine} after reload: {r2}", flush=True)
         ok2 = "error" not in r2
-        check(f"{engine}: after a reload it loads from the saved copy", ok2 and r2["fromCache"] is True, r2.get("error", r2.get("fromCache")))
+        if probe_persists:
+            check(f"{engine}: after a reload it loads from the saved copy", ok2 and r2["fromCache"] is True, r2.get("error", r2.get("fromCache")))
+        else:
+            print(f"INFO {engine}: this test browser doesn't keep Cache Storage across a reload, so the saved-copy check is skipped here (fromCache={r2.get('fromCache')})", flush=True)
         check(f"{engine}: after a reload it speaks again", ok2 and r2["rms"] > 0.01, r2.get("error", ""))
         page.evaluate(f"window.__pageflowEngines['{engine}'].unload()")
     b.close()
