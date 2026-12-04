@@ -7,7 +7,10 @@ import { VoicePicker, EngineStatus } from '../components/settings/VoicePicker';
 import { SpeedControl } from '../components/audio/SpeedControl';
 import { ConfirmDialog } from '../components/common/Dialog';
 import { FormatTag } from '../components/library/BookCard';
-import { storage, modelCacheBytes, clearModelCache } from '../services/storage/db';
+import { storage, modelCacheBytes, engineCacheBytes, clearEngineCache, type CachedEngine } from '../services/storage/db';
+import { useNeural } from '../components/settings/NeuralVoices';
+import { kokoro } from '../services/tts/kokoroClient';
+import { neural } from '../services/tts/neuralClient';
 import { player } from '../services/player/PlayerService';
 import { formatBytes } from '../utils/format';
 import { useToast } from '../components/common/Toast';
@@ -34,13 +37,18 @@ export default function SettingsPage() {
   const [docBytes, setDocBytes] = useState(0);
   const [modelBytes, setModelBytes] = useState(0);
   const [quota, setQuota] = useState<{ usage: number; quota: number } | null>(null);
-  const [confirm, setConfirm] = useState<null | 'all' | 'model' | BookMeta>(null);
+  const [confirm, setConfirm] = useState<null | 'all' | CachedEngine | BookMeta>(null);
+  const [engineBytes, setEngineBytes] = useState<Record<CachedEngine, number>>({ kokoro: 0, piper: 0, kitten: 0 });
+  const piperStatus = useNeural('piper').status;
+  const kittenStatus = useNeural('kitten').status;
+  const [storeTick, setStoreTick] = useState(0);
 
   useEffect(() => {
     storage.documentBytes().then(setDocBytes);
     modelCacheBytes().then(setModelBytes);
+    engineCacheBytes().then(setEngineBytes);
     navigator.storage?.estimate?.().then((e) => setQuota({ usage: e.usage ?? 0, quota: e.quota ?? 0 })).catch(() => undefined);
-  }, [books, k.status]);
+  }, [books, k.status, piperStatus, kittenStatus, storeTick]);
 
   const sorted = [...(books ?? [])].sort((a, b) => b.size - a.size);
 
@@ -59,7 +67,7 @@ export default function SettingsPage() {
         <TypographyControls />
       </Panel>
 
-      <Panel id="s-voice" title="Narration" note="Kokoro falls back to your browser's voice if it can't start">
+      <Panel id="s-voice" title="Narration" note="Choose a voice engine. If one can't start, your browser's voice takes over">
         <EngineStatus />
         <VoicePicker />
         <div className="h-px bg-line" />
@@ -88,7 +96,7 @@ export default function SettingsPage() {
           </div>
           <div className="rounded-xl border border-line bg-bg p-4">
             <b className="block font-serif text-[22px] font-medium tabular-nums">{formatBytes(modelBytes)}</b>
-            <span className="text-xs text-muted">Kokoro voice model · browser cache</span>
+            <span className="text-xs text-muted">Voice models · browser cache</span>
           </div>
         </div>
         {quota && quota.quota > 0 && (
@@ -110,10 +118,22 @@ export default function SettingsPage() {
             ))}
           </ul>
         )}
+        {modelBytes > 0 && (
+          <ul className="divide-y divide-line rounded-xl border border-line" aria-label="Voice models saved on this device">
+            {(['kokoro', 'piper', 'kitten'] as const)
+              .filter((e) => engineBytes[e] > 0)
+              .map((e) => (
+                <li key={e} className="flex items-center gap-3 px-4 py-2.5 text-[13.5px]" data-model-row={e}>
+                  <span className="min-w-0 flex-1 truncate">{e === 'kokoro' ? 'Kokoro voice model' : e === 'piper' ? 'Piper voices' : 'Kitten voice model'}</span>
+                  <span className="w-16 text-right text-xs tabular-nums text-muted">{formatBytes(engineBytes[e])}</span>
+                  <button className="btn-icon h-8 w-8 text-muted" aria-label={`Remove ${e === 'kokoro' ? 'Kokoro' : e === 'piper' ? 'Piper' : 'Kitten'} from this device`} onClick={() => setConfirm(e)}>
+                    <Trash2 size={15} />
+                  </button>
+                </li>
+              ))}
+          </ul>
+        )}
         <div className="flex flex-wrap gap-2">
-          <button className="btn-ghost" disabled={!modelBytes} onClick={() => setConfirm('model')}>
-            Remove voice model
-          </button>
           <button className="btn border border-danger/30 text-danger hover:bg-danger/5" onClick={() => setConfirm('all')}>
             Clear application data
           </button>
@@ -124,8 +144,8 @@ export default function SettingsPage() {
       <ConfirmDialog
         open={confirm !== null}
         danger
-        title={confirm === 'all' ? 'Clear all application data?' : confirm === 'model' ? 'Remove the voice model?' : `Delete “${(confirm as BookMeta | null)?.title ?? ''}”?`}
-        confirmLabel={confirm === 'all' ? 'Clear everything' : confirm === 'model' ? 'Remove model' : 'Delete book'}
+        title={confirm === 'all' ? 'Clear all application data?' : isEngine(confirm) ? `Remove ${engineName(confirm)} from this device?` : `Delete “${(confirm as BookMeta | null)?.title ?? ''}”?`}
+        confirmLabel={confirm === 'all' ? 'Clear everything' : isEngine(confirm) ? 'Remove' : 'Delete book'}
         onClose={() => setConfirm(null)}
         onConfirm={async () => {
           if (confirm === 'all') {
@@ -137,10 +157,13 @@ export default function SettingsPage() {
               /* ignore */
             }
             toast('All application data was cleared.');
-          } else if (confirm === 'model') {
-            await clearModelCache();
-            setModelBytes(0);
-            toast('Voice model removed. It will download again the next time you use Kokoro.');
+          } else if (isEngine(confirm)) {
+            // Free it from memory first, then delete its saved files.
+            if (confirm === 'kokoro') kokoro.unload();
+            else neural[confirm].unload();
+            await clearEngineCache(confirm);
+            setStoreTick((t) => t + 1);
+            toast(`${engineName(confirm)} removed. It will download again the next time you use it.`);
           } else if (confirm) {
             if (player.getState().book?.id === confirm.id) player.close();
             await storage.deleteBook(confirm.id);
@@ -148,11 +171,14 @@ export default function SettingsPage() {
           setConfirm(null);
         }}
       >
-        {confirm === 'all' ? 'Every book, bookmark, highlight and preference on this device will be removed. This cannot be undone.' : confirm === 'model' ? 'The Kokoro model files will be deleted from the browser cache.' : 'The book, its bookmarks, highlights and position will be removed from this device.'}
+        {confirm === 'all' ? 'Every book, bookmark, highlight and preference on this device will be removed. This cannot be undone.' : isEngine(confirm) ? `The ${engineName(confirm)} files will be deleted from this device. Your books are not affected.` : 'The book, its bookmarks, highlights and position will be removed from this device.'}
       </ConfirmDialog>
     </div>
   );
 }
+
+const isEngine = (c: unknown): c is CachedEngine => c === 'kokoro' || c === 'piper' || c === 'kitten';
+const engineName = (e: CachedEngine) => (e === 'kokoro' ? 'Kokoro' : e === 'piper' ? 'Piper' : 'Kitten');
 
 function OfflinePanel({ modelBytes }: { modelBytes: number }) {
   const pwa = usePwa();
@@ -238,12 +264,6 @@ function AboutPanel() {
           </button>
         )}
       </div>
-      <p className="mt-3 border-t border-line pt-3 text-[13px] text-muted">
-        <a href="./bench.html" className="font-medium text-primary underline-offset-2 hover:underline" data-bench-link>
-          Voice speed test
-        </a>{' '}
-        · measures how fast Kokoro and Piper make speech on this device.
-      </p>
     </Panel>
   );
 }

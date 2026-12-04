@@ -174,14 +174,20 @@ export const storage = {
   },
 };
 
-/** Cache Storage buckets that hold voice-model files: the model, the voices and the ONNX runtime. */
-export const MODEL_CACHES = ['transformers-cache', 'kokoro-voices', 'onnx-runtime'] as const;
+/** Cache Storage buckets per voice engine. 'onnx-runtime' (shared runtime files) is counted with Kokoro. */
+export const ENGINE_CACHES = {
+  kokoro: ['transformers-cache', 'kokoro-voices', 'onnx-runtime'],
+  piper: ['piper-voices'],
+  kitten: ['kitten-tts'],
+} as const;
+export type CachedEngine = keyof typeof ENGINE_CACHES;
+export const MODEL_CACHES = [...ENGINE_CACHES.kokoro, ...ENGINE_CACHES.piper, ...ENGINE_CACHES.kitten] as const;
 
 /** Size of the cached TTS model files (Cache Storage), kept separate from documents. */
-export async function modelCacheBytes(): Promise<number> {
+export async function modelCacheBytes(names: readonly string[] = MODEL_CACHES): Promise<number> {
   if (typeof caches === 'undefined') return 0;
   let total = 0;
-  for (const name of MODEL_CACHES) {
+  for (const name of names) {
     try {
       if (!(await caches.has(name))) continue;
       const cache = await caches.open(name);
@@ -201,6 +207,18 @@ export async function modelCacheBytes(): Promise<number> {
 export async function clearModelCache(): Promise<void> {
   if (typeof caches === 'undefined') return;
   await Promise.all(MODEL_CACHES.map((name) => caches.delete(name)));
+}
+
+/** Bytes saved per engine. */
+export async function engineCacheBytes(): Promise<Record<CachedEngine, number>> {
+  const [kokoro, piper, kitten] = await Promise.all((Object.keys(ENGINE_CACHES) as CachedEngine[]).map((e) => modelCacheBytes(ENGINE_CACHES[e])));
+  return { kokoro, piper, kitten };
+}
+
+/** Delete one engine's saved files (it downloads again next time it is used). */
+export async function clearEngineCache(engine: CachedEngine): Promise<void> {
+  if (typeof caches === 'undefined') return;
+  await Promise.all(ENGINE_CACHES[engine].map((name) => caches.delete(name)));
 }
 
 export async function requestPersistentStorage() {

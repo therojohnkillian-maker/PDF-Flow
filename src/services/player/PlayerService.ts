@@ -2,18 +2,23 @@
  * The narration engine shared by the whole app (reader, mini-player, full player).
  *
  * Text is spoken sentence by sentence. Each sentence is one narration unit, which gives exact
- * sentence-level highlighting. With Kokoro, upcoming sentences are generated in a Web Worker and
- * queued while the current one plays. Speed uses the audio element's playbackRate (pitch preserved),
+ * sentence-level highlighting. With Kokoro, Piper or Kitten, upcoming sentences are generated in a Web
+ * Worker and queued while the current one plays. Speed uses the audio element's playbackRate (pitch preserved),
  * so changes take effect immediately. The Web Speech API is the fallback engine.
  */
 import type { BookContent, BookMeta, Loc, Settings } from '../../types';
 import { DEFAULT_SETTINGS } from '../../types';
 import { storage } from '../storage/db';
 import { kokoro, type GeneratedAudio } from '../tts/kokoroClient';
+import { ENGINE_INFO, isNeuralId, kitten, neural, piper } from '../tts/neuralClient';
+import { keepOnly } from '../tts/engines';
 import { speakWeb, webSpeechSupported } from '../tts/webSpeech';
 
 export type PlayerStatus = 'idle' | 'preparing' | 'playing' | 'paused' | 'ended' | 'error';
-export type ActiveEngine = 'kokoro' | 'webspeech';
+export type ActiveEngine = 'kokoro' | 'webspeech' | 'piper' | 'kitten';
+
+/** Engines that generate audio clips which play in the audio element (everything but browser speech). */
+const playsClips = (e: ActiveEngine | undefined) => e === 'kokoro' || e === 'piper' || e === 'kitten';
 
 export interface PlayerState {
   book?: Pick<BookMeta, 'id' | 'title' | 'author' | 'coverUrl' | 'format'>;
@@ -92,7 +97,11 @@ class PlayerService {
   }
 
   configure(settings: Settings) {
-    const voiceChanged = settings.kokoroVoice !== this.settings.kokoroVoice || settings.webVoiceURI !== this.settings.webVoiceURI;
+    const voiceChanged =
+      settings.kokoroVoice !== this.settings.kokoroVoice ||
+      settings.webVoiceURI !== this.settings.webVoiceURI ||
+      settings.piperVoice !== this.settings.piperVoice ||
+      settings.kittenVoice !== this.settings.kittenVoice;
     const engineChanged = settings.engine !== this.settings.engine;
     this.settings = settings;
     if (settings.speed !== this.state.speed) this.applySpeed(settings.speed);
@@ -205,7 +214,7 @@ class PlayerService {
       (a as HTMLAudioElement & { webkitPreservesPitch?: boolean }).webkitPreservesPitch = true;
       a.addEventListener('ended', () => this.onUnitEnded());
       a.addEventListener('timeupdate', () => {
-        if (this.state.engine === 'kokoro' && this.state.status === 'playing') this.set({ elapsed: this.elapsedBefore(this.state.unitIndex) + a.currentTime });
+        if (playsClips(this.state.engine) && this.state.status === 'playing') this.set({ elapsed: this.elapsedBefore(this.state.unitIndex) + a.currentTime });
       });
       this.audio = a;
     }
@@ -223,7 +232,7 @@ class PlayerService {
     if (!engine) return;
     const resumeOffset = this.pendingOffset;
     this.pendingOffset = 0;
-    if (engine === 'kokoro') {
+    if (playsClips(engine)) {
       const el = this.el();
       // Resume a paused sentence in place rather than regenerating it.
       if (el.src.startsWith('blob:') && el.dataset.key === this.currentKey() && el.currentTime > 0 && !el.ended) {
@@ -239,7 +248,7 @@ class PlayerService {
           /* fall through and reload */
         }
       }
-      await this.playKokoro(token, resumeOffset);
+      await this.playClip(token, resumeOffset);
     } else {
       this.playWeb(token);
     }
@@ -247,7 +256,7 @@ class PlayerService {
 
   pause() {
     this.token++;
-    if (this.state.engine === 'kokoro') this.audio?.pause();
+    if (playsClips(this.state.engine)) this.audio?.pause();
     if (this.state.engine === 'webspeech') {
       this.webHandle?.cancel();
       this.webHandle = null;
@@ -266,7 +275,7 @@ class PlayerService {
   jump(loc: Loc, keepPlaying = this.isActive()) {
     this.token++;
     this.stopAudio();
-    kokoro.cancelQueued();
+    this.cancelQueued();
     this.dropStalePromises();
     this.setLocation(loc);
     if (keepPlaying) void this.play();
@@ -321,7 +330,7 @@ class PlayerService {
   /** Rewind or fast-forward by seconds, crossing sentence boundaries when needed. */
   skip(seconds: number) {
     if (!this.units.length) return;
-    if (this.state.engine === 'kokoro' && this.audio && this.audio.src.startsWith('blob:')) {
+    if (playsClips(this.state.engine) && this.audio && this.audio.src.startsWith('blob:')) {
       const el = this.audio;
       const t = el.currentTime + seconds;
       const dur = isFinite(el.duration) ? el.duration : this.durationOf(this.state.chapter, this.units[this.state.unitIndex]);
@@ -332,7 +341,7 @@ class PlayerService {
       }
     }
     // Walk across sentences using known or estimated durations.
-    const offsetNow = this.state.engine === 'kokoro' && this.audio ? this.audio.currentTime : 0;
+    const offsetNow = playsClips(this.state.engine) && this.audio ? this.audio.currentTime : 0;
     let target = this.elapsedBefore(this.state.unitIndex) + offsetNow + seconds;
     target = Math.max(0, Math.min(target, this.state.total - 0.1));
     this.seekSeconds(target);
@@ -349,7 +358,7 @@ class PlayerService {
       const d = this.durationOf(this.state.chapter, this.units[i]);
       if (acc + d > target || i === this.units.length - 1) {
         const u = this.units[i];
-        this.pendingOffset = this.state.engine === 'kokoro' ? Math.max(0, target - acc) : 0;
+        this.pendingOffset = playsClips(this.state.engine) ? Math.max(0, target - acc) : 0;
         const keep = this.isActive();
         const offset = this.pendingOffset;
         this.jump({ chapter: this.state.chapter, block: u.block, sentence: u.sentence }, false);
@@ -398,14 +407,36 @@ class PlayerService {
   // ---------- Engines ----------
 
   private async ensureEngine(): Promise<ActiveEngine | null> {
-    if (this.state.engine === 'kokoro' && kokoro.getState().status === 'ready') return 'kokoro';
-    if (this.state.engine === 'webspeech' && this.settings.engine !== 'kokoro') return 'webspeech';
     const choice = this.settings.engine;
+    if (this.state.engine === 'kokoro' && kokoro.getState().status === 'ready') return 'kokoro';
+    if (this.state.engine === 'piper' && piper.getState().status === 'ready' && piper.getState().loadedVoice === this.settings.piperVoice) return 'piper';
+    if (this.state.engine === 'kitten' && kitten.getState().status === 'ready') return 'kitten';
+    if (this.state.engine === 'webspeech' && choice !== 'kokoro' && !isNeuralId(choice)) return 'webspeech';
     if (choice === 'webspeech') {
       if (!webSpeechSupported()) return this.fail('Browser speech is not available in this browser. Choose Kokoro in Settings.');
       this.set({ engine: 'webspeech' });
       return 'webspeech';
     }
+    if (isNeuralId(choice)) {
+      // Piper or Kitten: only one voice model in memory at a time.
+      keepOnly(choice);
+      const client = neural[choice];
+      const name = ENGINE_INFO[choice].name;
+      try {
+        if (client.getState().status !== 'ready') this.set({ notice: `Preparing the ${name} voice. The first time it downloads (${ENGINE_INFO[choice].size}); after that it loads from this device.` });
+        await client.init(choice === 'piper' ? this.settings.piperVoice : '');
+        this.set({ engine: choice, notice: undefined });
+        return choice;
+      } catch (e) {
+        if ((e as Error).message === 'unloaded') return null;
+        if (webSpeechSupported()) {
+          this.set({ engine: 'webspeech', notice: `${name} could not start (${(e as Error).message}). Using your browser's voice instead.` });
+          return 'webspeech';
+        }
+        return this.fail(`${name} could not start: ${(e as Error).message}`);
+      }
+    }
+    keepOnly('kokoro');
     try {
       if (kokoro.getState().status !== 'ready') this.set({ notice: 'Preparing the Kokoro voice model. The first download takes a minute; after that it loads from cache.' });
       await kokoro.init(this.settings.kokoroDevice);
@@ -433,7 +464,13 @@ class PlayerService {
     const key = unitKey(chapter, u.block, u.sentence);
     let p = this.cache.get(key);
     if (!p) {
-      p = kokoro.generate(u.text, this.settings.kokoroVoice);
+      const e = this.state.engine;
+      p =
+        e === 'piper'
+          ? piper.generate(u.text, this.settings.piperVoice)
+          : e === 'kitten'
+            ? kitten.generate(u.text, this.settings.kittenVoice)
+            : kokoro.generate(u.text, this.settings.kokoroVoice);
       p.then(
         (a) => this.durations.set(key, a.duration),
         () => this.cache.delete(key),
@@ -448,12 +485,13 @@ class PlayerService {
     const start = this.state.unitIndex + 1;
     // On devices that generate speech slower than real time (phones on WebAssembly), prepare further ahead
     // so pauses between sentences are rarer.
-    const speed = kokoro.getState().speed;
+    const e = this.state.engine;
+    const speed = e === 'piper' ? piper.getState().speed : e === 'kitten' ? kitten.getState().speed : kokoro.getState().speed;
     const depth = speed !== undefined && speed < 1.5 ? 8 : PREFETCH;
     for (let i = start; i < Math.min(start + depth, this.units.length); i++) void this.getAudio(this.state.chapter, this.units[i]).catch(() => undefined);
   }
 
-  private async playKokoro(token: number, offset = 0): Promise<void> {
+  private async playClip(token: number, offset = 0): Promise<void> {
     const u = this.units[this.state.unitIndex];
     if (!u) return;
     let audio: GeneratedAudio;
@@ -469,8 +507,10 @@ class PlayerService {
       if (token !== this.token) return;
       if ((e as Error).message === 'cancelled') {
         this.cache.delete(this.currentKey());
-        return this.playKokoro(token, offset);
+        return this.playClip(token, offset);
       }
+      // The engine was switched while this sentence was generating; the new engine takes over.
+      if ((e as Error).message === 'unloaded') return;
       this.fail(`Narration failed: ${(e as Error).message}`);
       return;
     }
@@ -529,7 +569,7 @@ class PlayerService {
     if (next < this.units.length) {
       const u = this.units[next];
       this.setLocation({ chapter: this.state.chapter, block: u.block, sentence: u.sentence });
-      if (this.state.engine === 'kokoro') void this.playKokoro(token);
+      if (playsClips(this.state.engine)) void this.playClip(token);
       else this.playWeb(token);
       return;
     }
@@ -537,7 +577,7 @@ class PlayerService {
     if (this.content && this.settings.continuousPlayback && this.state.chapter < this.content.chapters.length - 1) {
       this.setLocation({ chapter: this.state.chapter + 1, block: 0, sentence: 0 });
       this.clearCache();
-      if (this.state.engine === 'kokoro') void this.playKokoro(token);
+      if (playsClips(this.state.engine)) void this.playClip(token);
       else this.playWeb(token);
     } else {
       const atBookEnd = !this.content || this.state.chapter >= this.content.chapters.length - 1;
@@ -586,8 +626,15 @@ class PlayerService {
     }
   }
 
-  private clearCache() {
+  /** Drop queued generations in every engine (only the active one has any). */
+  private cancelQueued() {
     kokoro.cancelQueued();
+    piper.cancelQueued();
+    kitten.cancelQueued();
+  }
+
+  private clearCache() {
+    this.cancelQueued();
     this.cache.forEach((p) => p.then((a) => URL.revokeObjectURL(a.url), () => undefined));
     this.cache.clear();
   }
@@ -614,7 +661,7 @@ class PlayerService {
       block: this.state.block,
       sentence: this.state.sentence,
       pdfPage: block?.page ?? prev?.pdfPage,
-      audioOffset: this.audio && this.state.engine === 'kokoro' ? this.audio.currentTime : 0,
+      audioOffset: this.audio && playsClips(this.state.engine) ? this.audio.currentTime : 0,
       updatedAt: Date.now(),
     });
     await storage.updateBook(book.id, { progress: this.bookProgress(), lastOpenedAt: Date.now(), lastMode: 'listen' });

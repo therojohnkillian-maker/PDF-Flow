@@ -7,6 +7,8 @@ import { kokoro, kokoroPlan } from '../../services/tts/kokoroClient';
 import { listWebVoices, webSpeechSupported } from '../../services/tts/webSpeech';
 import { ProgressBar } from '../common/ProgressBar';
 import { Popover } from './Popover';
+import { isNeuralId, KITTEN_VOICES, PIPER_VOICES } from '../../services/tts/neuralClient';
+import { NeuralSwitcherPanel } from '../settings/NeuralVoices';
 import { Spinner } from './icons';
 
 function useWebVoices() {
@@ -25,7 +27,9 @@ export function useCurrentVoiceName() {
   const k = useKokoro();
   const p = usePlayer();
   const web = useWebVoices();
-  const engine = p.engine ?? (settings.engine === 'webspeech' ? 'webspeech' : 'kokoro');
+  const engine = p.engine ?? (settings.engine === 'webspeech' ? 'webspeech' : isNeuralId(settings.engine) ? settings.engine : 'kokoro');
+  if (engine === 'piper') return PIPER_VOICES.find((v) => v.id === settings.piperVoice)?.name ?? 'Piper';
+  if (engine === 'kitten') return KITTEN_VOICES.find((v) => v.id === settings.kittenVoice)?.name ?? 'Kitten';
   if (engine === 'kokoro') return k.voices.find((v) => v.id === settings.kokoroVoice)?.name ?? prettyKokoroId(settings.kokoroVoice);
   return web.find((v) => v.id === settings.webVoiceURI)?.name ?? web[0]?.name ?? 'Browser voice';
 }
@@ -37,28 +41,36 @@ export function VoiceSwitcherPanel() {
   const p = usePlayer();
   const web = useWebVoices();
   const [gender, setGender] = useState<'all' | 'Female' | 'Male'>('all');
-  const usingKokoro = settings.engine !== 'webspeech';
+  const usingKokoro = settings.engine === 'auto' || settings.engine === 'kokoro';
+  const neuralChoice = isNeuralId(settings.engine) ? settings.engine : null;
   const voices = usingKokoro ? k.voices : web;
   const list = useMemo(() => voices.filter((v) => gender === 'all' || v.gender === gender), [voices, gender]);
   const selected = usingKokoro ? settings.kokoroVoice : settings.webVoiceURI || web[0]?.id;
-  const fellBack = usingKokoro && p.engine === 'webspeech';
+  const fellBack = (usingKokoro || !!neuralChoice) && p.engine === 'webspeech';
+  const engines = [
+    { id: 'kokoro', label: 'Kokoro', on: usingKokoro, pick: () => update({ engine: 'auto' }) },
+    { id: 'piper', label: 'Piper', on: neuralChoice === 'piper', pick: () => update({ engine: 'piper' }) },
+    { id: 'kitten', label: 'Kitten', on: neuralChoice === 'kitten', pick: () => update({ engine: 'kitten' }) },
+    { id: 'webspeech', label: 'Browser', on: settings.engine === 'webspeech', pick: () => update({ engine: 'webspeech' }), disabled: !webSpeechSupported() },
+  ];
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-semibold text-muted">Voice</span>
-        <div className="seg" role="radiogroup" aria-label="Narration engine">
-          <button role="radio" aria-checked={usingKokoro} onClick={() => update({ engine: 'auto' })}>
-            Kokoro
-          </button>
-          <button role="radio" aria-checked={!usingKokoro} disabled={!webSpeechSupported()} onClick={() => update({ engine: 'webspeech' })}>
-            Browser
-          </button>
+      <div className="flex flex-col gap-2">
+        <span className="text-xs font-semibold text-muted">Voice engine</span>
+        <div className="grid grid-cols-4 gap-1" role="radiogroup" aria-label="Narration engine">
+          {engines.map((e) => (
+            <button key={e.id} role="radio" aria-checked={e.on} disabled={e.disabled} onClick={e.pick} className={`rounded-full border px-1 py-1.5 text-[11.5px] font-semibold disabled:opacity-50 ${e.on ? 'border-primary bg-primary text-white' : 'border-line bg-bg text-ink'}`}>
+              {e.label}
+            </button>
+          ))}
         </div>
       </div>
-      {fellBack && <p className="text-[11.5px] leading-snug text-muted">Kokoro couldn't start, so your browser's voice is speaking. Pick a browser voice, or retry Kokoro from Settings.</p>}
+      {fellBack && <p className="text-[11.5px] leading-snug text-muted">{neuralChoice ? (neuralChoice === 'piper' ? 'Piper' : 'Kitten') : 'Kokoro'} couldn't start, so your browser's voice is speaking. Pick a browser voice, or try again from Settings.</p>}
 
-      {usingKokoro && k.status !== 'ready' ? (
+      {neuralChoice ? (
+        <NeuralSwitcherPanel id={neuralChoice} />
+      ) : usingKokoro && k.status !== 'ready' ? (
         <div className="flex flex-col gap-2.5 text-[12.5px] leading-snug text-muted">
           {k.status === 'loading' ? (
             <>

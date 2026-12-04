@@ -1,7 +1,7 @@
 {
   "name": "pageflow",
   "private": true,
-  "version": "1.5.0",
+  "version": "1.6.0",
   "type": "module",
   "description": "PageFlow: a private PDF & EPUB reader with natural AI narration (Kokoro TTS).",
   "license": "MIT",
@@ -20,8 +20,9 @@
     "jszip": "^3.10.1",
     "kokoro-js": "^1.2.1",
     "lucide-react": "^0.460.0",
-    "onnxruntime-web": "^1.18.0",
+    "onnxruntime-web": "1.18.0",
     "pdfjs-dist": "4.10.38",
+    "phonemizer": "^1.2.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^6.28.0"

@@ -46,8 +46,6 @@ export default defineConfig({
         globIgnores: ['**/*.wasm'],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
         navigateFallback: 'index.html',
-        // The voice speed test is its own page; don't answer it with the app.
-        navigateFallbackDenylist: [/bench\.html/],
         cleanupOutdatedCaches: true,
         runtimeCaching: [
           {
@@ -70,8 +68,6 @@ export default defineConfig({
   preview: process.env.COI === '1' ? { headers: { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' } } : undefined,
   build: {
     target: 'es2022',
-    // Two pages: the app, and the voice speed test (Piper is bundled only with the test page).
-    rollupOptions: { input: { main: 'index.html', bench: 'bench.html' } },
     chunkSizeWarningLimit: 2500,
   },
   optimizeDeps: {

@@ -324,6 +324,24 @@ class KokoroClient {
     });
   }
 
+  /**
+   * Free Kokoro's memory when another engine is chosen (only one voice model in memory at a time).
+   * Clears the crash marker: stopping it on purpose mid-load is not a crash.
+   */
+  unload() {
+    if (this.state.status === 'idle' && !this.worker) return;
+    this.disarm();
+    this.clearGenTimer();
+    this.restarting = false;
+    this.worker?.terminate();
+    this.worker = null;
+    ls.del(MARK);
+    this.readyWaiters.splice(0).forEach((w) => w.reject(new Error('unloaded')));
+    this.pending.forEach((p) => p.reject(new Error('unloaded')));
+    this.pending.clear();
+    this.set({ status: 'idle', step: undefined, warming: false, restarting: false, loaded: 0, total: 0 });
+  }
+
   /** Drops queued (not yet started) generations, e.g. after the reader jumps elsewhere. */
   cancelQueued() {
     this.worker?.postMessage({ type: 'cancel' });

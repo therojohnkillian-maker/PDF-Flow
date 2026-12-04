@@ -75,6 +75,19 @@ Because the summaries quote the book's own sentences, they never invent facts. T
 9. **Voice previews on iOS.** iOS only lets audio start inside a tap, but generation finishes seconds later. The preview starts a silent clip during the tap so the same audio element may play the voice afterwards, keeps generated clips for instant replay, and cancels a previous preview's queued generation.
 10. If Kokoro can't start (no WebGPU or WebAssembly, the download is blocked, or the device runs out of memory), PageFlow switches to the Web Speech API and says so. In Settings you can choose to show an error instead.
 
+### Piper and Kitten (1.6.0)
+
+Settings › Narration offers four engines: **Kokoro**, **Piper**, **Kitten** and **Browser voices**. The listening page's voice switcher offers the same four.
+
+- **Piper** (`src/workers/piper.worker.ts`): VITS voices via `@mintplex-labs/piper-tts-web` on ONNX Runtime Web 1.18.0. Each voice is its own model of about 63 MB, downloaded the first time it is used or previewed. Offered voices: HFC Female, Amy, Alba (UK), HFC Male and Ryan. Lessac is left out because its recordings carry the restrictive Blizzard licence.
+- **Kitten** (`src/workers/kitten.worker.ts`): Kitten TTS 0.8 *micro* (40M parameters, about 41 MB) with eight voices. Text preparation is copied from `kitten-tts-js` (Apache-2.0, see `src/services/tts/kitten/`); the model runs on ONNX Runtime Web 1.18.0.
+- Both keep their downloads in the Cache API (`piper-voices`, `kitten-tts`), which works in Safari, and use one thread (GitHub Pages can't enable threads). If a download can't be saved, the status card says so.
+- **One model in memory at a time.** Choosing or previewing an engine frees the others (`src/services/tts/engines.ts`). Stopping Kokoro on purpose clears its crash marker, so it isn't treated as a crash.
+- If Piper or Kitten can't start, narration uses the browser voice and says why.
+- Real-model results on GitHub's machines (WebKit, iPhone 13 profile, one sentence): Piper 2.7–4× real time, Kitten 1.7–2×, Kokoro about 0.4×. A Whisper transcript confirms the words. These are not iPhone measurements.
+- Offline: checked in Chrome with the download hosts blocked. Piper's phonemizer data is loaded with XMLHttpRequest, so the Piper worker also answers those requests from its cache.
+- Storage lists each engine's saved files separately, with Remove.
+
 Only voices the active engine actually reports are listed. Kokoro's voices appear after the model loads. Browser voices depend on your device. Most browsers don't report a voice's gender, so PageFlow doesn't guess it.
 
 ## Run locally
@@ -183,6 +196,8 @@ PAGEFLOW_URL=http://localhost:4174/PDF-Flow/ PAGEFLOW_SAMPLES=/tmp/pageflow-samp
 - **Storage** is per browser and per device, with no sync. Browsers may evict data under storage pressure; PageFlow asks for persistent storage to reduce this.
 - **Offline** needs one online visit first, and Kokoro needs one online narration to download. A new version appears after you choose Reload; until then the cached version keeps running.
 - **Scanned PDFs** have no text, so they can't be narrated or searched yet.
+- **Piper and Kitten** have been checked with the real models in Chrome and in Playwright's WebKit (iPhone 13 profile) on GitHub, not on a real iPhone. In Playwright's WebKit their saved downloads were not found after a reload; this needs checking on the iPhone (the status card says "Loaded from this device" when the saved copy is used).
+- **Piper voice licences** vary by voice (each voice keeps the licence of its recordings). Check each voice's MODEL_CARD on Hugging Face before redistributing.
 
 ## Future enhancements
 
@@ -203,13 +218,14 @@ PageFlow itself is MIT licensed (see `LICENSE`).
 | vite-plugin-pwa (dev) | 1.3.0 | MIT | Service worker and manifest (Workbox, MIT) |
 | @huggingface/transformers | 3.8 | Apache-2.0 | Model loading and inference |
 | onnxruntime-web | 1.22 | MIT | WebGPU and WebAssembly runtime |
-| phonemizer | 1.2.1 | Apache-2.0 (package); bundles eSpeak NG, which is GPL-3.0 | Text-to-phoneme conversion for Kokoro |
-| @mintplex-labs/piper-tts-web | 1.0.5 | MIT; its phonemizer (piper-phonemize, loaded from jsDelivr) includes eSpeak NG, GPL-3.0 | Piper voices, **voice speed test page only** |
-| onnxruntime-web | 1.18.0 | MIT | Runtime for Piper, **voice speed test page only** |
+| phonemizer | 1.2.1 | Apache-2.0 (package); bundles eSpeak NG, which is GPL-3.0 | Text-to-phoneme conversion for Kokoro and Kitten |
+| onnxruntime-web | 1.18.0 (pinned) | MIT | Runtime for Piper and Kitten (its WebAssembly files load from jsDelivr and must match this version) |
+| @mintplex-labs/piper-tts-web | 1.0.5 | MIT; its phonemizer (piper-phonemize, loaded from jsDelivr) includes eSpeak NG, GPL-3.0 | Piper voices |
+| kitten-tts-js (copied files) | 0.1.2 | Apache-2.0 (LICENSE and NOTICE in `src/services/tts/kitten/`) | Kitten text preparation |
 | lucide-react | 0.460 | ISC | Icons |
 | @fontsource/inter, literata, lora | 5.x | SIL OFL 1.1 | Self-hosted fonts |
 
-The Kokoro-82M model weights are Apache-2.0 and are downloaded at runtime from Hugging Face; they are not stored in this repository. Piper voices for the speed test are downloaded from Hugging Face at runtime; each voice has its own licence on its model card, to be checked before Piper is used in PageFlow itself.
+The Kokoro-82M model weights are Apache-2.0 and are downloaded at runtime from Hugging Face; they are not stored in this repository. Kitten TTS 0.8 is tagged Apache-2.0 on its model card. Piper voices are downloaded from Hugging Face (`diffusionstudio/piper-voices`, a copy of `rhasspy/piper-voices`); each keeps the licence of its recordings.
 
 **Licence note:** the `phonemizer` package bundles a WebAssembly build of eSpeak NG, which is licensed under GPL-3.0. If you redistribute PageFlow builds, review whether this affects your distribution terms, or replace the phonemizer with a differently licensed one.
 

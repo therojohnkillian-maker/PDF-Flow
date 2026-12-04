@@ -12,6 +12,7 @@ import { Scrubber } from '../components/audio/Scrubber';
 import { SpeedControl } from '../components/audio/SpeedControl';
 import { SleepTimerControl, useSleepRemaining } from '../components/audio/SleepTimer';
 import { EngineStatus } from '../components/settings/VoicePicker';
+import { useActiveNeural } from '../components/settings/NeuralVoices';
 import { Popover } from '../components/audio/Popover';
 import { LoadingPanel } from '../components/common/LoadingPanel';
 import { useLoadingTask } from '../services/loading';
@@ -24,6 +25,7 @@ export default function ListenPage() {
   const p = usePlayer();
   const k = useKokoro();
   const { settings, update } = useSettings();
+  const n = useActiveNeural(settings.engine);
   const sleepLeft = useSleepRemaining();
   const [meta, setMeta] = useState<BookMeta | null>(null);
   const [content, setContent] = useState<BookContent | null>(null);
@@ -107,13 +109,13 @@ export default function ListenPage() {
         <Cover book={meta} size="lg" className="mt-2 w-[190px] sm:w-[220px]" />
         <h1 className="mt-7 font-serif text-[24px] font-medium leading-tight text-primary sm:text-[28px]">{meta.title}</h1>
         <p className="mt-1.5 text-sm text-muted">
-          {meta.author} · {p.engine === 'kokoro' ? `Narrated with Kokoro` : p.engine === 'webspeech' ? 'Browser voice' : 'Narration'}
+          {meta.author} · {p.engine === 'kokoro' ? 'Narrated with Kokoro' : p.engine === 'piper' ? 'Narrated with Piper' : p.engine === 'kitten' ? 'Narrated with Kitten' : p.engine === 'webspeech' ? 'Browser voice' : 'Narration'}
         </p>
         <span className="mt-4 hidden max-w-full truncate rounded-full border border-line bg-surface px-3.5 py-1.5 text-[13px] lg:inline-block">
           {/^(chapter|part|book|section)\b/i.test(p.chapterTitle) ? p.chapterTitle : `Chapter ${p.chapter + 1} · ${p.chapterTitle}`}
         </span>
         <p className={`mt-3 min-h-[1.2em] text-xs ${p.status === 'error' ? 'text-danger' : 'text-muted'}`} aria-live="polite">
-          {statusLine(p, k)}
+          {statusLine(p, k, n)}
         </p>
 
         <Scrubber className="mt-6 w-full max-w-[440px]" />
