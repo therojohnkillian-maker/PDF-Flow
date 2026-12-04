@@ -2,6 +2,14 @@
 
 Each version lives on its own branch, `release/vX.Y.Z`. Restore any version by deploying its branch (see RELEASING.md).
 
+## 1.7.1 (`release/v1.7.1`)
+- Fix: skipping 10 seconds didn't work properly. Sentences are only a few seconds long, so most skips cross into another sentence, and that path briefly paused narration and reset the audio element before starting again. In the app that stuttered; on the lock screen, resetting the element in the background could make iOS stop PageFlow.
+  - Skips now keep playing straight through: no pause, no reset. Starting partway into a sentence plays at once (muted for a moment) and jumps to the right point as soon as the clip is ready.
+  - Lock-screen skips use the size iOS asks for (10 or 15 seconds), and dragging the lock-screen progress bar now moves narration.
+  - Skipping past the end of a chapter goes into the next one; skipping back at a chapter's start goes to the previous one.
+  - Positions are more accurate for sentences not generated yet: estimates are scaled by how long this voice actually takes.
+- Tests: `e2e_skip.py` (12 checks). On 1.7.0 it caught the pause and reset on every skip and the ignored lock-screen skip size.
+
 ## 1.7.0 (`release/v1.7.0`)
 - **Background playback**: narration keeps going when the screen locks or you switch app (Piper, Kitten and Kokoro).
   - iOS keeps a web app running in the background only while its audio plays, so the audio element never stops between sentences now: if the next sentence isn't ready, a short silent clip loops on the same element until it is.

@@ -115,6 +115,9 @@ class PlayerService {
   private ownPausePending = false;
   private backgroundSetUp = false;
   private lastPositionAt = 0;
+  /** Seconds of generated audio and of matching estimates, for paceRatio(). */
+  private paceReal = 0;
+  private paceEst = 0;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private unlocked = false;
   private pendingOffset = 0;
@@ -225,7 +228,14 @@ class PlayerService {
   }
 
   private durationOf(chapter: number, u: Unit) {
-    return this.durations.get(unitKey(chapter, u.block, u.sentence)) ?? estimate(u.text);
+    return this.durations.get(unitKey(chapter, u.block, u.sentence)) ?? estimate(u.text) * this.paceRatio();
+  }
+  /**
+   * How long this voice actually takes compared with the rough estimate, from sentences already generated.
+   * Makes skips and the progress bar land closer to the right place for sentences not generated yet.
+   */
+  private paceRatio() {
+    return this.paceEst > 2 ? Math.min(3, Math.max(0.33, this.paceReal / this.paceEst)) : 1;
   }
   private elapsedBefore(idx: number) {
     let n = 0;
@@ -411,10 +421,19 @@ class PlayerService {
       }
     }
     // Walk across sentences using known or estimated durations.
-    const offsetNow = playsClips(this.state.engine) && this.audio ? this.audio.currentTime : 0;
-    let target = this.elapsedBefore(this.state.unitIndex) + offsetNow + seconds;
-    target = Math.max(0, Math.min(target, this.state.total - 0.1));
-    this.seekSeconds(target);
+    const playingClip = playsClips(this.state.engine) && this.audio && this.audio.src.startsWith('blob:');
+    const offsetNow = playingClip ? this.audio!.currentTime : 0;
+    const target = this.elapsedBefore(this.state.unitIndex) + offsetNow + seconds;
+    // Past the end of the chapter: into the next one. Before its start: the end of the previous one.
+    if (this.content && target >= this.state.total && this.state.chapter < this.content.chapters.length - 1) {
+      this.goToChapter(this.state.chapter + 1);
+      return;
+    }
+    if (target < 0 && seconds < 0 && offsetNow + this.elapsedBefore(this.state.unitIndex) < 1 && this.state.chapter > 0) {
+      this.goToChapter(this.state.chapter - 1, true);
+      return;
+    }
+    this.seekSeconds(Math.max(0, Math.min(target, this.state.total - 0.1)));
   }
 
   /** Seek to a fraction (0..1) of the current chapter. */
@@ -428,12 +447,10 @@ class PlayerService {
       const d = this.durationOf(this.state.chapter, this.units[i]);
       if (acc + d > target || i === this.units.length - 1) {
         const u = this.units[i];
+        // Keep playing through the jump: no pause, and the audio element isn't reset (in the background
+        // a reset can make iOS suspend PageFlow). play() picks up the offset into the sentence.
         this.pendingOffset = playsClips(this.state.engine) ? Math.max(0, target - acc) : 0;
-        const keep = this.isActive();
-        const offset = this.pendingOffset;
-        this.jump({ chapter: this.state.chapter, block: u.block, sentence: u.sentence }, false);
-        this.pendingOffset = offset;
-        if (keep) void this.play();
+        this.jump({ chapter: this.state.chapter, block: u.block, sentence: u.sentence });
         return;
       }
       acc += d;
@@ -572,6 +589,10 @@ class PlayerService {
             : kokoro.generate(u.text, this.settings.kokoroVoice);
       p.then(
         (a) => {
+          if (!this.durations.has(key)) {
+            this.paceReal += a.duration;
+            this.paceEst += estimate(u.text);
+          }
           this.durations.set(key, a.duration);
           if (this.cache.get(key) === p) this.readyKeys.add(key);
         },
@@ -667,16 +688,26 @@ class PlayerService {
     el.dataset.key = this.currentKey();
     el.playbackRate = this.state.speed;
     el.volume = this.state.volume;
+    // Starting partway into the sentence (after a skip or a resume): play straight away, muted, and jump
+    // to the right point as soon as the clip's length is known. Waiting first would leave the element
+    // paused for a moment, and in the background that can make iOS suspend PageFlow.
     if (offset > 0) {
-      await new Promise<void>((res) => {
-        el.addEventListener('loadedmetadata', () => res(), { once: true });
-        setTimeout(res, 500);
-      });
-      el.currentTime = Math.min(offset, Math.max(0, audio.duration - 0.05));
+      const at = Math.min(offset, Math.max(0, audio.duration - 0.05));
+      const seek = () => {
+        el.currentTime = at;
+        el.muted = false;
+      };
+      el.muted = true;
+      if (el.readyState >= 1) seek();
+      else {
+        el.addEventListener('loadedmetadata', seek, { once: true });
+        setTimeout(() => el.muted && seek(), 800);
+      }
     }
     try {
       await el.play();
     } catch (e) {
+      el.muted = false;
       if (token !== this.token) return;
       // Autoplay was blocked (no recent tap). Wait for the user to press play.
       this.set({ status: 'paused', notice: 'Tap play to start narration.' });
@@ -867,8 +898,15 @@ class PlayerService {
       ms.setActionHandler('pause', () => this.pause());
       ms.setActionHandler('previoustrack', () => this.prevParagraph());
       ms.setActionHandler('nexttrack', () => this.nextParagraph());
-      ms.setActionHandler('seekbackward', () => this.skip(-10));
-      ms.setActionHandler('seekforward', () => this.skip(10));
+      ms.setActionHandler('seekbackward', (d) => this.skip(-(d?.seekOffset || 10)));
+      ms.setActionHandler('seekforward', (d) => this.skip(d?.seekOffset || 10));
+      try {
+        ms.setActionHandler('seekto', (d) => {
+          if (typeof d?.seekTime === 'number' && this.state.total > 0) this.seekFraction(d.seekTime / this.state.total);
+        });
+      } catch {
+        /* older browsers */
+      }
     } catch {
       /* optional */
     }

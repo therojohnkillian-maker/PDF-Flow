@@ -20,7 +20,7 @@ trap 'kill $PREVIEW $SITE $UPD 2>/dev/null' EXIT
 for i in $(seq 1 30); do curl -s -o /dev/null http://localhost:4173/ && curl -s -o /dev/null http://localhost:4174/PDF-Flow/ && break; sleep 1; done
 
 status=0
-for t in e2e e2e_features e2e_loading e2e_kokoro_mobile e2e_kokoro_preview e2e_iphone e2e_listen_smooth e2e_kokoro_stall e2e_engines e2e_background; do
+for t in e2e e2e_features e2e_loading e2e_kokoro_mobile e2e_kokoro_preview e2e_iphone e2e_listen_smooth e2e_kokoro_stall e2e_engines e2e_background e2e_skip; do
   echo "::group::$t"
   PAGEFLOW_URL=http://localhost:4173/ python3 tests/$t.py || status=1
   echo "::endgroup::"
