@@ -97,3 +97,90 @@ export function installFetchCache(
   };
   return state;
 }
+
+/**
+ * Emscripten loads some files (Piper's phonemizer data) with XMLHttpRequest, which the fetch wrapper
+ * doesn't see. For cacheable URLs, answer those requests from the Cache API (downloading and saving
+ * them the first time), so they work offline too. Other requests use the real XMLHttpRequest.
+ */
+export function installXhrCache(cacheName: string, cacheable: (url: string) => boolean) {
+  const RealXHR = self.XMLHttpRequest;
+  if (!RealXHR) return;
+  class CachedXHR {
+    private real: XMLHttpRequest | null = null;
+    private url = '';
+    responseType: XMLHttpRequestResponseType = '';
+    response: unknown = null;
+    status = 0;
+    statusText = '';
+    readyState = 0;
+    onload: ((e: unknown) => void) | null = null;
+    onerror: ((e: unknown) => void) | null = null;
+    onprogress: ((e: unknown) => void) | null = null;
+    onreadystatechange: ((e: unknown) => void) | null = null;
+    open(method: string, url: string | URL, ...rest: unknown[]) {
+      this.url = String(url);
+      // Only asynchronous GETs are answered from the cache; synchronous requests use the real object.
+      const isAsync = rest.length === 0 || rest[0] !== false;
+      if (method.toUpperCase() !== 'GET' || !cacheable(this.url) || !isAsync) {
+        this.real = new RealXHR();
+        (this.real.open as (...a: unknown[]) => void)(method, url, ...rest);
+      }
+    }
+    send(body?: Document | XMLHttpRequestBodyInit | null) {
+      if (this.real) {
+        const r = this.real;
+        r.responseType = this.responseType;
+        const sync = () => {
+          this.readyState = r.readyState;
+          this.status = r.status;
+          this.statusText = r.statusText;
+          if (r.readyState === 4) this.response = r.response;
+        };
+        r.onreadystatechange = (e) => { sync(); this.onreadystatechange?.(e); };
+        r.onprogress = (e) => this.onprogress?.(e);
+        r.onload = (e) => { sync(); this.onload?.(e); };
+        r.onerror = (e) => { sync(); this.onerror?.(e); };
+        r.send(body);
+        return;
+      }
+      void (async () => {
+        try {
+          const cache = await caches.open(cacheName).catch(() => null);
+          let res = cache ? await cache.match(this.url) : undefined;
+          if (!res) {
+            const net = await fetch(this.url);
+            if (!net.ok) throw new Error(`HTTP ${net.status}`);
+            res = net.clone();
+            await cache?.put(this.url, net).catch(() => undefined);
+          }
+          const buf = await res.arrayBuffer();
+          this.response = this.responseType === 'text' || this.responseType === '' ? new TextDecoder().decode(buf) : buf;
+          this.status = 200;
+          this.statusText = 'OK';
+          this.readyState = 4;
+          this.onprogress?.({ lengthComputable: true, loaded: buf.byteLength, total: buf.byteLength });
+          this.onreadystatechange?.({});
+          this.onload?.({});
+        } catch (e) {
+          this.status = 0;
+          this.readyState = 4;
+          this.onreadystatechange?.({});
+          this.onerror?.(e);
+        }
+      })();
+    }
+    abort() { this.real?.abort(); }
+    setRequestHeader(n: string, v: string) { this.real?.setRequestHeader(n, v); }
+    overrideMimeType(m: string) { this.real?.overrideMimeType(m); }
+    getResponseHeader(n: string) { return this.real ? this.real.getResponseHeader(n) : null; }
+    getAllResponseHeaders() { return this.real ? this.real.getAllResponseHeaders() : ''; }
+    addEventListener(type: string, fn: (e: unknown) => void) {
+      if (type === 'load') this.onload = fn;
+      else if (type === 'error') this.onerror = fn;
+      else if (type === 'progress') this.onprogress = fn;
+      else if (type === 'readystatechange') this.onreadystatechange = fn;
+    }
+  }
+  (self as unknown as { XMLHttpRequest: unknown }).XMLHttpRequest = CachedXHR;
+}

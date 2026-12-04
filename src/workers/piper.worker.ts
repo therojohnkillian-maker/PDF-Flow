@@ -11,7 +11,7 @@
  */
 import * as ort from 'onnxruntime-web/wasm';
 import { TtsSession } from '@mintplex-labs/piper-tts-web';
-import { installFetchCache } from './modelCache';
+import { installFetchCache, installXhrCache } from './modelCache';
 
 type InMsg =
   | { type: 'init'; voice: string }
@@ -41,6 +41,14 @@ try {
 
 // Serve model and runtime downloads from the Cache API, and save them there the first time.
 const net = installFetchCache(PIPER_CACHE);
+// The phonemizer's data file is loaded with XMLHttpRequest; cache that too so Piper works offline.
+installXhrCache(PIPER_CACHE, (u) => u.startsWith('https://cdn.jsdelivr.net/') || u.startsWith('https://huggingface.co/'));
+// The package logs an error each time its (disabled) file storage is skipped; that's expected, so hide it.
+const realError = console.error.bind(console);
+console.error = (...a: unknown[]) => {
+  if (a.length === 1 && a[0] instanceof Error && a[0].message === 'disabled') return;
+  realError(...a);
+};
 
 let session: TtsSession | null = null;
 let loadedVoice = '';
