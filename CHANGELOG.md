@@ -2,6 +2,12 @@
 
 Each version lives on its own branch, `release/vX.Y.Z`. Restore any version by deploying its branch (see RELEASING.md).
 
+## 1.7.2 (`release/v1.7.2`)
+- Fix: after a couple of skips from the lock screen, iOS showed "Not Playing" and narration stopped. 1.7.1 started a skipped-to sentence by playing it muted for a moment while it jumped to the right point. iOS doesn't count muted audio as playing, so in the background it ended the session and suspended PageFlow.
+  - Starting partway into a sentence now plays a trimmed copy of the clip that begins at that point. The silent clip keeps playing until it's ready, so the audio is never muted, paused or emptied.
+  - Positions, skips within the sentence and the saved position account for the trimmed part.
+- Tests: `e2e_skip.py` now records any mute, however brief (13 checks). On 1.7.1 it caught 4 mutes; `e2e_background.py` also flags a muted element.
+
 ## 1.7.1 (`release/v1.7.1`)
 - Fix: skipping 10 seconds didn't work properly. Sentences are only a few seconds long, so most skips cross into another sentence, and that path briefly paused narration and reset the audio element before starting again. In the app that stuttered; on the lock screen, resetting the element in the background could make iOS stop PageFlow.
   - Skips now keep playing straight through: no pause, no reset. Starting partway into a sentence plays at once (muted for a moment) and jumps to the right point as soon as the clip is ready.

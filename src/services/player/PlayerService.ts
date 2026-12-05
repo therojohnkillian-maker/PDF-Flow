@@ -60,6 +60,30 @@ const BACKGROUND_PREFETCH = 12;
 const NEXT_CHAPTER_PREFETCH = 3;
 const isHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
 
+/**
+ * A copy of a 16-bit PCM WAV clip that starts `offset` seconds in (all PageFlow clips are written by
+ * encodeWav, with a 44-byte header). Returns a blob: URL.
+ */
+async function trimWav(url: string, offset: number): Promise<string> {
+  const buf = await (await fetch(url)).arrayBuffer();
+  const v = new DataView(buf);
+  const tag = (o: number) => String.fromCharCode(v.getUint8(o), v.getUint8(o + 1), v.getUint8(o + 2), v.getUint8(o + 3));
+  if (tag(0) !== 'RIFF' || tag(8) !== 'WAVE' || tag(36) !== 'data') throw new Error('unexpected WAV layout');
+  const channels = v.getUint16(22, true);
+  const rate = v.getUint32(24, true);
+  const frame = channels * (v.getUint16(34, true) / 8);
+  const start = 44 + Math.floor(offset * rate) * frame;
+  if (start >= buf.byteLength - frame) throw new Error('offset past the end');
+  const data = buf.byteLength - start;
+  const out = new Uint8Array(44 + data);
+  out.set(new Uint8Array(buf, 0, 44), 0);
+  out.set(new Uint8Array(buf, start, data), 44);
+  const ov = new DataView(out.buffer);
+  ov.setUint32(4, 36 + data, true);
+  ov.setUint32(40, data, true);
+  return URL.createObjectURL(new Blob([out], { type: 'audio/wav' }));
+}
+
 /** One second of silence as a data: URL (8 kHz, about 21 KB), kept distinct from the blob: URLs of real sentences. */
 function silentDataUrl(): string {
   const rate = 8000;
@@ -115,6 +139,12 @@ class PlayerService {
   private ownPausePending = false;
   private backgroundSetUp = false;
   private lastPositionAt = 0;
+  /**
+   * When narration starts partway into a sentence, the clip is a trimmed copy that starts at that point;
+   * clipBase is how many seconds were trimmed off, so positions stay right.
+   */
+  private clipBase = 0;
+  private trimmedUrl: string | null = null;
   /** Seconds of generated audio and of matching estimates, for paceRatio(). */
   private paceReal = 0;
   private paceEst = 0;
@@ -271,7 +301,7 @@ class PlayerService {
         if (this.checkSleep()) return;
         if (this.keepAliveOn) return;
         if (playsClips(this.state.engine) && this.state.status === 'playing') {
-          this.set({ elapsed: this.elapsedBefore(this.state.unitIndex) + a.currentTime });
+          this.set({ elapsed: this.elapsedBefore(this.state.unitIndex) + this.clipBase + a.currentTime });
           if (performance.now() - this.lastPositionAt > 5000) this.updatePositionState();
         }
       });
@@ -416,13 +446,13 @@ class PlayerService {
       const dur = isFinite(el.duration) ? el.duration : this.durationOf(this.state.chapter, this.units[this.state.unitIndex]);
       if (t >= 0 && t < dur) {
         el.currentTime = t;
-        this.set({ elapsed: this.elapsedBefore(this.state.unitIndex) + t });
+        this.set({ elapsed: this.elapsedBefore(this.state.unitIndex) + this.clipBase + t });
         return;
       }
     }
     // Walk across sentences using known or estimated durations.
     const playingClip = playsClips(this.state.engine) && this.audio && this.audio.src.startsWith('blob:');
-    const offsetNow = playingClip ? this.audio!.currentTime : 0;
+    const offsetNow = playingClip ? this.clipBase + this.audio!.currentTime : 0;
     const target = this.elapsedBefore(this.state.unitIndex) + offsetNow + seconds;
     // Past the end of the chapter: into the next one. Before its start: the end of the previous one.
     if (this.content && target >= this.state.total && this.state.chapter < this.content.chapters.length - 1) {
@@ -680,34 +710,37 @@ class PlayerService {
     }
     clearTimeout(showBusy);
     if (token !== this.token) return;
+    // Starting partway into the sentence (after a skip or a resume): play a trimmed copy that starts at
+    // that point. The silent clip (if running) keeps playing meanwhile. Muting or seeking before playing
+    // would leave the element silent or paused for a moment, and in the background iOS then ends the
+    // session ("Not Playing") and suspends PageFlow.
+    let src = audio.url;
+    let base = 0;
+    if (offset > 0.05 && offset < audio.duration - 0.05) {
+      const trimmed = await trimWav(audio.url, offset).catch(() => null);
+      if (token !== this.token) {
+        if (trimmed) URL.revokeObjectURL(trimmed);
+        return;
+      }
+      if (trimmed) {
+        src = trimmed;
+        base = offset;
+      }
+    }
     const el = this.el();
     this.ownPause();
     this.keepAliveOn = false;
     el.loop = false;
-    el.src = audio.url;
+    if (this.trimmedUrl && this.trimmedUrl !== src) URL.revokeObjectURL(this.trimmedUrl);
+    this.trimmedUrl = base > 0 ? src : null;
+    this.clipBase = base;
+    el.src = src;
     el.dataset.key = this.currentKey();
     el.playbackRate = this.state.speed;
     el.volume = this.state.volume;
-    // Starting partway into the sentence (after a skip or a resume): play straight away, muted, and jump
-    // to the right point as soon as the clip's length is known. Waiting first would leave the element
-    // paused for a moment, and in the background that can make iOS suspend PageFlow.
-    if (offset > 0) {
-      const at = Math.min(offset, Math.max(0, audio.duration - 0.05));
-      const seek = () => {
-        el.currentTime = at;
-        el.muted = false;
-      };
-      el.muted = true;
-      if (el.readyState >= 1) seek();
-      else {
-        el.addEventListener('loadedmetadata', seek, { once: true });
-        setTimeout(() => el.muted && seek(), 800);
-      }
-    }
     try {
       await el.play();
     } catch (e) {
-      el.muted = false;
       if (token !== this.token) return;
       // Autoplay was blocked (no recent tap). Wait for the user to press play.
       this.set({ status: 'paused', notice: 'Tap play to start narration.' });
@@ -861,7 +894,7 @@ class PlayerService {
       block: this.state.block,
       sentence: this.state.sentence,
       pdfPage: block?.page ?? prev?.pdfPage,
-      audioOffset: this.audio && playsClips(this.state.engine) ? this.audio.currentTime : 0,
+      audioOffset: this.audio && playsClips(this.state.engine) ? this.clipBase + this.audio.currentTime : 0,
       updatedAt: Date.now(),
     });
     await storage.updateBook(book.id, { progress: this.bookProgress(), lastOpenedAt: Date.now(), lastMode: 'listen' });
