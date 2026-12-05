@@ -39,6 +39,10 @@ export interface NeuralState {
 interface Job {
   resolve: (a: GeneratedAudio) => void;
   reject: (e: Error) => void;
+  text: string;
+  voice: string;
+  /** Restarts this job has already been through. */
+  tries: number;
 }
 
 /** Piper voices offered. Each is a separate model of about 63 MB. Lessac is left out: its recordings
@@ -75,9 +79,25 @@ export const ENGINE_INFO: Record<NeuralId, { name: string; size: string; blurb: 
   },
 };
 
-/** No answer from the worker for this long while a sentence is pending means it has stopped. */
-const STALL_MS = 120_000;
+/**
+ * A sentence that takes this long (scaled to its length and this device's speed, at least 20 s) means the
+ * worker has stopped: iOS can stop or freeze a web app's worker in the background. A worker that has just
+ * reported a step is working, and gets WORKING_MS.
+ */
+const MIN_STALL_MS = 20_000;
+const MIN_WORKING_MS = 25_000;
+const MAX_STALL_MS = 60_000;
 const LOAD_STALL_MS = 180_000;
+/** At most this many automatic restarts in RESTART_WINDOW_MS before giving up. */
+const MAX_RESTARTS = 2;
+const RESTART_WINDOW_MS = 10 * 60_000;
+const lsNumber = (k: string) => {
+  try {
+    return Number(localStorage.getItem(k)) || 0;
+  } catch {
+    return 0;
+  }
+};
 
 class NeuralClient {
   private worker: Worker | null = null;
@@ -88,6 +108,9 @@ class NeuralClient {
   private readyWaiters: { resolve: () => void; reject: (e: Error) => void }[] = [];
   private timer: ReturnType<typeof setTimeout> | null = null;
   private loadingVoice = '';
+  /** Restarting a worker that stopped; sentences wait and are re-sent when it's ready. */
+  private restarting = false;
+  private restarts: number[] = [];
 
   constructor(readonly id: NeuralId, private makeWorker: () => Worker) {}
 
@@ -122,23 +145,75 @@ class NeuralClient {
       return new Promise((resolve, reject) => this.readyWaiters.push({ resolve, reject }));
     }
     this.unload();
+    this.restarts = [];
     this.loadingVoice = voice;
     this.set({ status: 'loading', loaded: 0, total: 0, error: undefined, step: 'Starting', stepAt: Date.now(), fromCache: undefined });
     const p = new Promise<void>((resolve, reject) => this.readyWaiters.push({ resolve, reject }));
+    this.startWorker(voice);
+    return p;
+  }
+
+  private startWorker(voice: string) {
     try {
       this.worker = this.makeWorker();
     } catch (e) {
       this.fail(`Could not start ${ENGINE_INFO[this.id].name}: ${(e as Error).message}`);
-      return p;
+      return;
     }
     this.worker.onmessage = (e) => this.onMessage(e.data);
-    this.worker.onerror = (e) => this.fail(e.message || `${ENGINE_INFO[this.id].name} stopped unexpectedly.`);
+    // A crash after loading (iOS can stop a backgrounded worker) is restarted; one while loading is an error.
+    this.worker.onerror = (e) => {
+      if (this.state.status === 'ready' || this.restarting) this.restart('stopped unexpectedly');
+      else this.fail(e.message || `${ENGINE_INFO[this.id].name} stopped unexpectedly.`);
+    };
     this.arm(LOAD_STALL_MS, `${ENGINE_INFO[this.id].name} took too long to load. Check your connection and try again.`);
     this.worker.postMessage({ type: 'init', voice });
-    return p;
+  }
+
+  /** How long to wait for the next sentence before deciding the worker has stopped. */
+  private stallLimit(working: boolean): number {
+    const override = lsNumber('pageflow:neuralStallMs');
+    if (override) return working ? override * 2 : override;
+    const first = this.pending.values().next().value as Job | undefined;
+    const words = first ? first.text.split(/\s+/).length : 20;
+    const expected = (words / 2.5 / Math.max(0.2, this.state.speed ?? 1)) * 1000;
+    // A worker that has just started a sentence is working, so it gets a little longer; both are capped,
+    // because waiting in silence is what the user hears.
+    return working
+      ? Math.min(MAX_STALL_MS, Math.max(MIN_WORKING_MS, expected * 5))
+      : Math.min(MAX_STALL_MS, Math.max(MIN_STALL_MS, expected * 3 + 10_000));
+  }
+  private armJobs(working = false) {
+    if (!this.pending.size || this.restarting) return this.disarm();
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.restart('stopped responding'), this.stallLimit(working));
+  }
+
+  /**
+   * The worker crashed or stopped answering: start a fresh one (the model loads from this device) and
+   * re-send the waiting sentences. Each sentence gets one retry; repeated failures give up.
+   */
+  private restart(reason: string) {
+    const now = Date.now();
+    this.restarts = this.restarts.filter((t) => now - t < RESTART_WINDOW_MS);
+    if (this.restarts.length >= MAX_RESTARTS || [...this.pending.values()].some((j) => j.tries >= 1)) {
+      this.fail(`${ENGINE_INFO[this.id].name} ${reason}.`);
+      return;
+    }
+    this.restarts.push(now);
+    this.pending.forEach((j) => j.tries++);
+    this.disarm();
+    this.worker?.terminate();
+    this.worker = null;
+    this.restarting = true;
+    const voice = this.state.loadedVoice ?? this.loadingVoice;
+    this.loadingVoice = voice;
+    this.set({ status: 'loading', step: `Restarting ${ENGINE_INFO[this.id].name}`, stepAt: now });
+    this.startWorker(voice);
   }
 
   private fail(message: string) {
+    this.restarting = false;
     this.disarm();
     this.worker?.terminate();
     this.worker = null;
@@ -153,18 +228,26 @@ class NeuralClient {
       case 'log':
         this.set({ step: String(msg.step), stepAt: Date.now() });
         // A step means the worker is working: give the current sentence the full allowance.
-        if (this.state.status === 'ready' && this.pending.size) this.arm(STALL_MS, `${ENGINE_INFO[this.id].name} stopped responding.`);
+        if (this.state.status === 'ready' && this.pending.size) this.armJobs(true);
         else if (this.state.status === 'loading') this.arm(LOAD_STALL_MS, `${ENGINE_INFO[this.id].name} took too long to load. Check your connection and try again.`);
         break;
       case 'progress':
         this.set({ loaded: Number(msg.loaded), total: Number(msg.total) });
         this.arm(LOAD_STALL_MS, `${ENGINE_INFO[this.id].name} download stalled. Check your connection and try again.`);
         break;
-      case 'ready':
+      case 'ready': {
         this.disarm();
+        const wasRestart = this.restarting;
+        this.restarting = false;
         this.set({ status: 'ready', step: undefined, fromCache: !!msg.fromCache, saveError: msg.saveError ? String(msg.saveError) : undefined, loadedVoice: this.id === 'piper' ? String(msg.voice ?? this.loadingVoice) : undefined });
         this.readyWaiters.splice(0).forEach((w) => w.resolve());
+        // Sentences that waited while the worker restarted go to the new one.
+        if (wasRestart) {
+          this.pending.forEach((j, id) => this.worker!.postMessage({ type: 'generate', id, text: j.text, voice: j.voice }));
+          this.armJobs();
+        }
         break;
+      }
       case 'error':
         this.fail(String(msg.message));
         break;
@@ -172,8 +255,7 @@ class NeuralClient {
         const p = this.pending.get(msg.id as number);
         if (!p) break;
         this.pending.delete(msg.id as number);
-        if (this.pending.size) this.arm(STALL_MS, `${ENGINE_INFO[this.id].name} stopped responding.`);
-        else this.disarm();
+        this.armJobs();
         const samples = msg.samples as Float32Array;
         const rate = msg.sampleRate as number;
         const genMs = msg.genMs as number | undefined;
@@ -188,19 +270,21 @@ class NeuralClient {
         const p = this.pending.get(msg.id as number);
         this.pending.delete(msg.id as number);
         p?.reject(new Error(String(msg.message)));
-        if (!this.pending.size) this.disarm();
+        this.armJobs();
         break;
       }
     }
   }
 
   generate(text: string, voice: string): Promise<GeneratedAudio> {
-    if (!this.worker || this.state.status !== 'ready') return Promise.reject(new Error(`${ENGINE_INFO[this.id].name} is not ready.`));
+    const waiting = this.restarting && this.state.status === 'loading';
+    if (!waiting && (!this.worker || this.state.status !== 'ready')) return Promise.reject(new Error(`${ENGINE_INFO[this.id].name} is not ready.`));
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      this.worker!.postMessage({ type: 'generate', id, text, voice });
-      if (!this.timer) this.arm(STALL_MS, `${ENGINE_INFO[this.id].name} stopped responding.`);
+      this.pending.set(id, { resolve, reject, text, voice, tries: 0 });
+      // While restarting, it's sent when the new worker is ready.
+      if (!waiting) this.worker!.postMessage({ type: 'generate', id, text, voice });
+      if (!this.timer) this.armJobs();
     });
   }
 
@@ -213,6 +297,7 @@ class NeuralClient {
 
   /** Free the model's memory. The downloaded files stay saved on the device. */
   unload() {
+    this.restarting = false;
     this.disarm();
     this.worker?.terminate();
     this.worker = null;

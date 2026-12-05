@@ -144,6 +144,8 @@ class PlayerService {
    * clipBase is how many seconds were trimmed off, so positions stay right.
    */
   private clipBase = 0;
+  /** Sentences skipped in a row because the voice couldn't read them (stops a broken engine skipping forever). */
+  private skipStreak = 0;
   private trimmedUrl: string | null = null;
   /** Seconds of generated audio and of matching estimates, for paceRatio(). */
   private paceReal = 0;
@@ -705,9 +707,18 @@ class PlayerService {
       }
       // The engine was switched while this sentence was generating; the new engine takes over.
       if ((e as Error).message === 'unloaded') return;
+      // The engine is fine but couldn't read this one sentence: skip it rather than stopping narration
+      // (in the background, stopping would end the session).
+      if (this.engineReady() && this.skipStreak < 3) {
+        this.skipStreak++;
+        this.set({ status: 'playing', notice: "Skipped a sentence the voice couldn't read." });
+        this.onUnitEnded();
+        return;
+      }
       this.fail(`Narration failed: ${(e as Error).message}`);
       return;
     }
+    this.skipStreak = 0;
     clearTimeout(showBusy);
     if (token !== this.token) return;
     // Starting partway into the sentence (after a skip or a resume): play a trimmed copy that starts at
@@ -845,6 +856,15 @@ class PlayerService {
       this.cache.delete(key);
       this.readyKeys.delete(key);
     }
+  }
+
+  /** Is the active clip engine loaded and answering? */
+  private engineReady() {
+    const e = this.state.engine;
+    if (e === 'piper') return piper.getState().status === 'ready';
+    if (e === 'kitten') return kitten.getState().status === 'ready';
+    if (e === 'kokoro') return kokoro.getState().status === 'ready';
+    return false;
   }
 
   /** Drop queued generations in every engine (only the active one has any). */
