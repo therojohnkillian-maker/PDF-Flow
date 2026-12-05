@@ -75,8 +75,11 @@ export const ENGINE_INFO: Record<NeuralId, { name: string; size: string; blurb: 
   },
 };
 
-/** No answer from the worker for this long while a sentence is pending means it has stopped. */
-const STALL_MS = 120_000;
+/**
+ * No answer from the worker for this long while a sentence is pending means it has stopped (iOS can stop or
+ * freeze a web app's worker in the background). The player then reloads the engine and retries.
+ */
+const STALL_MS = 30_000;
 const LOAD_STALL_MS = 180_000;
 
 class NeuralClient {
