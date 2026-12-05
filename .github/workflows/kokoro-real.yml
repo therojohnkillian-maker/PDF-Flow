@@ -4,7 +4,7 @@ name: Real Kokoro (Chrome and WebKit)
 # with an iPhone 13 profile. Informational: it depends on Hugging Face and doesn't gate deploys.
 on:
   push:
-    branches: ['release/**']
+    branches: ['release/**', 'trial/**']
   workflow_dispatch:
 
 jobs:

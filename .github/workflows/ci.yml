@@ -4,7 +4,7 @@ name: Tests
 # so nothing reaches the live site without passing it.
 on:
   push:
-    branches: ['release/**']
+    branches: ['release/**', 'trial/**']
   pull_request:
     branches: [main]
   workflow_call:
