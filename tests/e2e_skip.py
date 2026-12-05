@@ -1,7 +1,8 @@
 """Skipping 10 seconds (iPhone 14 view, stand-in Piper worker whose clips last as long as the sentence would).
 Sentences are a few seconds long, so most skips cross into another sentence.
 - Forward and back 10 s: the position moves by about 10 s, narration keeps playing (never shows paused),
-  and the audio element is never paused or emptied (which in the background can make iOS suspend PageFlow).
+  and the audio element is never paused, emptied or muted (in the background iOS then ends the session,
+  "Not Playing", and suspends PageFlow).
 - Lock screen: forward uses the system's skip size; dragging the lock-screen progress bar moves narration.
 - Skipping past the end of a chapter goes into the next one; back at a chapter's start goes to the previous one.
 - While paused, a skip moves the position and stays paused; play resumes there.
@@ -16,6 +17,11 @@ IPHONE_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/
 SETUP = """
 const realPlay = HTMLMediaElement.prototype.play;
 HTMLMediaElement.prototype.play = function () { window.__el = this; return realPlay.call(this).catch(() => undefined); };
+// Record any mute, however brief (iOS ends the session for muted audio in the background).
+window.__mutes = 0;
+const mutedDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'muted');
+Object.defineProperty(HTMLMediaElement.prototype, 'muted', { configurable: true, get() { return mutedDesc.get.call(this); },
+  set(v) { if (v) window.__mutes++; mutedDesc.set.call(this, v); } });
 window.__handlers = {};
 Object.defineProperty(navigator, 'mediaSession', { configurable: true, value: { playbackState: 'none', metadata: null,
   setActionHandler(a, f) { window.__handlers[a] = f; }, setPositionState() {} } });
@@ -50,6 +56,7 @@ WATCH = """() => { window.__bad = []; clearInterval(window.__watch); window.__wa
   const el = window.__el;
   if (playBtn) window.__bad.push('showed paused');
   else if (el && (el.paused || !el.getAttribute('src'))) window.__bad.push('element ' + (el.paused ? 'paused' : 'emptied'));
+  else if (el && el.muted) window.__bad.push('element muted');  // iOS doesn't count muted audio as playing
 }, 40); }"""
 
 results = []
@@ -115,6 +122,7 @@ with sync_playwright() as p:
     check("lock screen progress bar: dragging moves narration", abs(e6 - total // 2) <= 4, (e6, total // 2))
     bad = page.evaluate("window.__bad")
     check("lock screen skips: keep playing; never paused or reset", not bad, bad[:3])
+    check("skips never mute the audio, even briefly", page.evaluate("window.__mutes") == 0, page.evaluate("window.__mutes"))
     page.evaluate("clearInterval(window.__watch)")
 
     # 3. Past the end of the chapter: into the next one; back at the start: the previous one.

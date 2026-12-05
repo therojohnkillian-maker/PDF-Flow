@@ -129,9 +129,9 @@ iPhone 14 view, stand-in Piper worker, Media Session and audio session stand-ins
 
 On the iPhone (not automatable): start Piper, lock the screen for 10 minutes or more across a chapter boundary; use the lock-screen pause, play, next and previous; take a call or play another app's audio and resume; repeat after switching to another app.
 
-## Skipping 10 seconds (`tests/e2e_skip.py`, 12 checks, all passing)
+## Skipping 10 seconds (`tests/e2e_skip.py`, 13 checks, all passing)
 iPhone 14 view, stand-in Piper worker whose clips last as long as the sentence would.
-- Forward and back 10 s move about 10 s and keep playing; sampled every 40 ms, the player never shows paused and the audio element is never paused or emptied.
+- Forward and back 10 s move about 10 s and keep playing; sampled every 40 ms, the player never shows paused and the audio element is never paused, emptied or muted. Any mute at all, however brief, is recorded and fails the test (iOS ends the session for muted audio in the background).
 - Lock screen: forward uses the system's skip size (15 s in the test); dragging the progress bar moves narration.
 - Forward past a chapter's end goes into the next chapter; back at its start goes to the previous one.
 - While paused, a skip moves the position and stays paused; play resumes there.

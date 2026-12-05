@@ -85,7 +85,7 @@ WATCH = """() => { window.__bad = []; window.__watch = setInterval(() => {
   const st = document.querySelector('p[aria-live="polite"]')?.textContent || '';
   const el = window.__el;
   if (!el || !/Sentence|Preparing/.test(st)) return;
-  if (el.paused || !el.getAttribute('src')) window.__bad.push({ st, paused: el.paused, src: (el.getAttribute('src') || '').slice(0, 5) });
+  if (el.paused || el.muted || !el.getAttribute('src')) window.__bad.push({ st, paused: el.paused, muted: el.muted, src: (el.getAttribute('src') || '').slice(0, 5) });
 }, 50); }"""
 
 results = []
