@@ -54,9 +54,14 @@ window.Worker = function (url, opts) {
 };
 """
 
+# A clip that has just finished reads as paused (and ended) for a moment, until the handler that starts the next
+# sentence runs; slow machines can catch that. Anything else paused, muted or emptied is a real stop.
 WATCH = """() => { window.__bad = []; clearInterval(window.__watch); window.__watch = setInterval(() => {
   const el = window.__el; if (!el) return;
-  if (el.paused || el.muted || !el.getAttribute('src')) window.__bad.push(el.paused ? 'paused' : el.muted ? 'muted' : 'emptied');
+  const endedClip = el.paused && el.ended && String(el.src).startsWith('blob:');
+  if (endedClip) return;
+  if (el.paused || el.muted || !el.getAttribute('src'))
+    window.__bad.push((el.paused ? 'paused' : el.muted ? 'muted' : 'emptied') + ` (src ${String(el.src).slice(0, 5)}, ended ${el.ended}, t ${el.currentTime.toFixed(2)}/${(el.duration || 0).toFixed(2)})`);
 }, 50); }"""
 
 results = []
