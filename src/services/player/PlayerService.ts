@@ -383,7 +383,9 @@ class PlayerService {
     this.token++;
     // Continuing (e.g. next/previous from the lock screen): swap to silence instead of resetting the
     // audio element, so iOS keeps PageFlow running while the new sentence is prepared.
-    if (keepPlaying && playsClips(this.state.engine) && this.state.status === 'playing' && this.audio && !this.audio.paused) this.startKeepAlive();
+    // This includes a jump while the previous one is still being prepared (two quick skips), when the
+    // element is already playing silence.
+    if (keepPlaying && playsClips(this.state.engine) && this.audio && (this.keepAliveOn || !this.audio.paused)) this.startKeepAlive();
     else this.stopAudio();
     this.cancelQueued();
     this.dropStalePromises();
@@ -452,7 +454,8 @@ class PlayerService {
     }
     // Walk across sentences using known or estimated durations.
     const playingClip = playsClips(this.state.engine) && this.audio && this.audio.src.startsWith('blob:');
-    const offsetNow = playingClip ? this.clipBase + this.audio!.currentTime : 0;
+    // While the previous skip is still being prepared, count from where it was heading.
+    const offsetNow = playingClip ? this.clipBase + this.audio!.currentTime : this.pendingOffset;
     const target = this.elapsedBefore(this.state.unitIndex) + offsetNow + seconds;
     // Past the end of the chapter: into the next one. Before its start: the end of the previous one.
     if (this.content && target >= this.state.total && this.state.chapter < this.content.chapters.length - 1) {
