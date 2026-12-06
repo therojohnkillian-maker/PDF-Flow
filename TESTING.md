@@ -136,6 +136,16 @@ iPhone 14 view, stand-in Piper worker whose clips last as long as the sentence w
 - Forward past a chapter's end goes into the next chapter; back at its start goes to the previous one.
 - While paused, a skip moves the position and stays paused; play resumes there.
 
+## Engine recovery in the background (`tests/e2e_engine_recovery.py`, 8 checks, all passing)
+iPhone 14 view, stand-in Piper worker, page hidden (screen locked). Narration must play 16 more sentences (more than the 12 prepared ahead) and the audio element must never be paused, emptied or muted.
+- The worker crashes mid-narration: a new worker starts and narration continues.
+- The worker stops answering: it's replaced (about 25 s) and narration continues.
+- A sentence can't be generated (every chapter ending in the Tidal Cities sample): it's skipped and narration goes on into the next chapter.
+On 1.7.2: 2/8 (narration stopped, or stayed silent).
+
+## Two quick skips with the screen locked (`tests/e2e_skip_rapid.py`, 7 checks, all passing)
+Sentences take 0.9 s to prepare. The second press lands while the first skip's sentence is still being prepared (drag the lock-screen progress bar, then skip), and also two plain skips back and forward. The audio element is sampled every 20 ms and must never be paused, emptied or muted; narration must carry on. On 1.7.2 it caught the element being reset.
+
 ## Offline use (`tests/e2e_offline.py`, 17 checks, all passing)
 
 Served from a `/PDF-Flow/` subpath, as on GitHub Pages, with the browser's network switched off after the first visit.

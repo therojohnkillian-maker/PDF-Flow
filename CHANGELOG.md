@@ -2,6 +2,16 @@
 
 Each version lives on its own branch, `release/vX.Y.Z`. Restore any version by deploying its branch (see RELEASING.md).
 
+## 1.7.3 (`release/v1.7.3`)
+From the bug hunt on background audio (the user chose option A) and the user's report "narration stops after two skips".
+- Fix: two skips in quick succession stopped narration with the screen locked. The second press often lands while the first skip's sentence is still being prepared; that path reset the audio element instead of keeping it playing, so iOS ended the session. A skip now keeps the audio playing (silence while preparing) whether or not the previous one has finished.
+- Fix: Piper and Kitten now recover when iOS stops or freezes their worker in the background (option A).
+  - A crashed worker, or one that doesn't answer within a time based on the sentence's length and this device's speed (at least 20 s, at most 60 s), is restarted from the copy saved on the device, and the waiting sentences carry on. Before, a crash stopped narration at once and a frozen worker left up to 2 minutes of silence before it stopped.
+  - At most 2 automatic restarts in 10 minutes, and one retry per sentence; after that, narration stops with a message.
+- Fix: a sentence the voice can't read is skipped (with a short notice) instead of stopping narration; after 3 in a row it stops and says why.
+- GitHub runs Tests and Real Kokoro on `trial/` branches too.
+- Tests: `e2e_engine_recovery.py` (8 checks; 2/8 on 1.7.2) and `e2e_skip_rapid.py` (7 checks; caught the reset on 1.7.2).
+
 ## 1.7.2 (`release/v1.7.2`)
 - Fix: after a couple of skips from the lock screen, iOS showed "Not Playing" and narration stopped. 1.7.1 started a skipped-to sentence by playing it muted for a moment while it jumped to the right point. iOS doesn't count muted audio as playing, so in the background it ended the session and suspended PageFlow.
   - Starting partway into a sentence now plays a trimmed copy of the clip that begins at that point. The silent clip keeps playing until it's ready, so the audio is never muted, paused or emptied.
