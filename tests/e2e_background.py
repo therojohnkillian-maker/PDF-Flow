@@ -85,6 +85,8 @@ WATCH = """() => { window.__bad = []; window.__watch = setInterval(() => {
   const st = document.querySelector('p[aria-live="polite"]')?.textContent || '';
   const el = window.__el;
   if (!el || !/Sentence|Preparing/.test(st)) return;
+  // A clip that has just finished reads as paused and ended until the next sentence starts; that moment is fine.
+  if (el.paused && el.ended && String(el.src).startsWith('blob:')) return;
   if (el.paused || el.muted || !el.getAttribute('src')) window.__bad.push({ st, paused: el.paused, muted: el.muted, src: (el.getAttribute('src') || '').slice(0, 5) });
 }, 50); }"""
 

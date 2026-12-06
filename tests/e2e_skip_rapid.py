@@ -47,6 +47,8 @@ window.Worker = function (url, opts) {
 
 WATCH = """() => { window.__bad = []; clearInterval(window.__watch); window.__watch = setInterval(() => {
   const el = window.__el; if (!el) return;
+  // A clip that has just finished reads as paused and ended until the next sentence starts; that moment is fine.
+  if (el.paused && el.ended && String(el.src).startsWith('blob:')) return;
   if (el.paused || el.muted || !el.getAttribute('src')) window.__bad.push(el.paused ? 'paused' : el.muted ? 'muted' : 'emptied');
 }, 20); }"""
 
