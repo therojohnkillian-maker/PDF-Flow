@@ -61,3 +61,26 @@ ep.writestr("OEBPS/nav.xhtml", '<?xml version="1.0" encoding="utf-8"?><html xmln
 ep.writestr("OEBPS/content.opf", '<?xml version="1.0" encoding="utf-8"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">x</dc:identifier><dc:title>Notes on Tidal Cities</dc:title><dc:creator>Amara Okafor</dc:creator><dc:language>en</dc:language></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>' + "".join(items) + '</manifest><spine>' + "".join(spine) + '</spine></package>')
 ep.close()
 print("ok")
+
+# Scanned PDF with real text in the page image (no text layer), for OCR: the page is a picture of a printed page.
+from PIL import Image, ImageDraw, ImageFont
+from reportlab.lib.utils import ImageReader
+font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf", 34)
+lines = [
+    "Notes from the Orchard",
+    "",
+    "The gardener kept a ledger of every frost, and each morning",
+    "she wrote the temperature beside the name of the tree it touched.",
+    "By the third week of February the orchard had gone quiet.",
+    "Her father never cut a branch without standing back first.",
+    "He said the wood told you where it wanted to be cut.",
+]
+img = Image.new("RGB", (1240, 1754), "white")  # A4 at 150 dpi
+d = ImageDraw.Draw(img)
+for i, line in enumerate(lines):
+    d.text((110, 150 + i * 62), line, font=font, fill="black")
+img.save("/tmp/scan-text-page.png")
+c = canvas.Canvas(f"{out}/scan-text.pdf", pagesize=A4)
+c.drawImage(ImageReader("/tmp/scan-text-page.png"), 0, 0, width=A4[0], height=A4[1])
+c.showPage(); c.save()
+print("ok scan-text")

@@ -75,6 +75,15 @@ export const storage = {
     await d.put('books', { ...cur, ...patch });
     emit();
   },
+  /** Replace a book's text (used when OCR finishes on a scanned PDF) and update its metadata together. */
+  async replaceText(id: string, content: BookContent, patch: Partial<BookMeta>) {
+    const d = await db();
+    const cur = await d.get('books', id);
+    if (!cur) return;
+    const tx = d.transaction(['books', 'content'], 'readwrite');
+    await Promise.all([tx.objectStore('books').put({ ...cur, ...patch }), tx.objectStore('content').put(content), tx.done]);
+    emit();
+  },
   async deleteBook(id: string) {
     const d = await db();
     const bms = await d.getAllKeysFromIndex('bookmarks', 'byBook', id);

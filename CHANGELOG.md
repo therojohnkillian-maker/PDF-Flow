@@ -2,6 +2,15 @@
 
 Each version lives on its own branch, `release/vX.Y.Z`. Restore any version by deploying its branch (see RELEASING.md).
 
+## 1.7.4 (`release/v1.7.4`)
+- **OCR for scanned PDFs.** A PDF with no text layer now offers "Read the pages". PageFlow reads each page on this device with Tesseract (English), then the book opens in Reading mode, with search, narration and summaries, and the text is kept after reloading.
+  - Nothing leaves the device. The text engine, its English language data (about 7 MB in all) are served from PageFlow's own site and downloaded only when OCR first runs. They are not in the offline precache.
+  - Pages are drawn at about 200 dpi and read one at a time, with a progress bar and a Cancel button. Cancelling keeps the book as it was.
+  - Paragraphs come from the page layout. Headings aren't detected yet, so a scanned book has paragraphs and chapters but no heading levels.
+  - Quality depends on the scan: clean, upright, printed pages read well; faint, skewed or low-resolution pages read less accurately, and a page with no readable text is skipped (the count is not shown yet).
+- Import message updated: a scanned PDF points to "Read the pages".
+- Tests: `e2e_ocr.py` (10 checks) runs the real engine on an image-only sample and checks the text, saving, offline assets and the phone layout. `make_samples.py` now also writes `scan-text.pdf`.
+
 ## 1.7.3 (`release/v1.7.3`)
 From the bug hunt on background audio (the user chose option A) and the user's report "narration stops after two skips".
 - Fix: two skips in quick succession stopped narration with the screen locked. The second press often lands while the first skip's sentence is still being prepared; that path reset the audio element instead of keeping it playing, so iOS ended the session. A skip now keeps the audio playing (silence while preparing) whether or not the previous one has finished.

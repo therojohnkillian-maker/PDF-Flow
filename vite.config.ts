@@ -1,7 +1,9 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
-import { readFileSync } from 'node:fs';
+import { copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string };
 
@@ -9,12 +11,48 @@ const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 
 // because routing uses the URL hash.
 const base = process.env.VITE_BASE || './';
 
+/**
+ * OCR runs Tesseract on the device. Its worker, one engine build and the English language data are served from
+ * the app's own folder (ocr/) so no page text or scan ever goes to a third party. They're loaded only when the
+ * user runs OCR, so the precache skips them (see globIgnores below).
+ */
+const here = dirname(fileURLToPath(import.meta.url));
+const OCR_FILES: { from: string; to: string }[] = [
+  { from: 'node_modules/tesseract.js/dist/worker.min.js', to: 'worker.min.js' },
+  // The browser picks the build its CPU supports: relaxed SIMD, SIMD, or plain.
+  { from: 'node_modules/tesseract.js-core/tesseract-core-relaxedsimd-lstm.wasm.js', to: 'tesseract-core-relaxedsimd-lstm.wasm.js' },
+  { from: 'node_modules/tesseract.js-core/tesseract-core-simd-lstm.wasm.js', to: 'tesseract-core-simd-lstm.wasm.js' },
+  { from: 'node_modules/tesseract.js-core/tesseract-core-lstm.wasm.js', to: 'tesseract-core-lstm.wasm.js' },
+  { from: 'node_modules/@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz', to: 'lang/eng.traineddata.gz' },
+];
+const ocrAssets = (): Plugin => ({
+  name: 'pageflow-ocr-assets',
+  writeBundle(options) {
+    const out = resolve(options.dir ?? 'dist', 'ocr');
+    mkdirSync(join(out, 'lang'), { recursive: true });
+    for (const f of OCR_FILES) copyFileSync(join(here, f.from), join(out, f.to));
+  },
+  configureServer(server) {
+    // In development, serve the same files straight from node_modules.
+    server.middlewares.use((req, res, next) => {
+      const name = (req.url ?? '').split('?')[0].replace(/^\/+/, '');
+      if (!name.startsWith('ocr/')) return next();
+      const file = OCR_FILES.find((f) => `ocr/${f.to}` === name);
+      if (!file || !existsSync(join(here, file.from))) return next();
+      res.setHeader('Content-Length', statSync(join(here, file.from)).size);
+      res.setHeader('Content-Type', file.to.endsWith('.js') ? 'application/javascript' : 'application/octet-stream');
+      createReadStream(join(here, file.from)).pipe(res);
+    });
+  },
+});
+
 export default defineConfig({
   base,
   // APP_VERSION overrides the version (used by tests to build a 'newer' copy).
   define: { __APP_VERSION__: JSON.stringify(process.env.APP_VERSION || pkg.version) },
   plugins: [
     react(),
+    ocrAssets(),
     VitePWA({
       registerType: 'prompt',
       injectRegister: false,
@@ -43,7 +81,7 @@ export default defineConfig({
         globPatterns: ['**/*.{js,mjs,css,html,svg,png,woff2}'],
         // The bundled ONNX .wasm is not used at runtime (Transformers.js loads the runtime from its CDN,
         // cached below), so it is left out of the precache to save 21 MB.
-        globIgnores: ['**/*.wasm'],
+        globIgnores: ['**/*.wasm', 'ocr/**'],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
         navigateFallback: 'index.html',
         cleanupOutdatedCaches: true,

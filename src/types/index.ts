@@ -37,6 +37,8 @@ export interface BookMeta {
   sentenceCount: number;
   /** False when a PDF has no extractable text (usually a scan). */
   hasText: boolean;
+  /** The text was read from a scanned PDF with OCR on this device. */
+  ocr?: boolean;
   /** 0..1 */
   progress: number;
   /** Was the book last used for listening rather than reading? */

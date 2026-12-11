@@ -11,6 +11,7 @@ import { NotesPanel } from '../components/reader/NotesPanel';
 import { NoteEditor, type NoteDraft } from '../components/reader/NoteEditor';
 import { Popover } from '../components/audio/Popover';
 import { TocPanel } from '../components/reader/TocPanel';
+import { OcrBanner } from '../components/reader/OcrBanner';
 import { TypographyControls } from '../components/reader/TypographyPanel';
 import { SearchPanel, type SearchHit } from '../components/reader/SearchPanel';
 import { BookmarksPanel } from '../components/reader/BookmarksPanel';
@@ -92,6 +93,8 @@ export default function ReaderPage() {
   const [preview, setPreview] = useState<BookMeta | null>(null);
   const [opening, setOpening] = useState({ value: 0.04, ceiling: 0.15, label: 'Finding your book' });
   const [missing, setMissing] = useState(false);
+  /** Bumped after OCR saves the book's text, so the book loads again as readable text. */
+  const [loadKey, setLoadKey] = useState(0);
   const [chapter, setChapter] = useState(0);
   const [viewMode, setViewMode] = useState<ViewMode>('reading');
   const [pdfPage, setPdfPage] = useState(0);
@@ -157,7 +160,7 @@ export default function ReaderPage() {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id]);
+  }, [id, loadKey]);
 
   // ---------- Position saving ----------
   const savePosition = useCallback(
@@ -603,11 +606,7 @@ export default function ReaderPage() {
         )}
       </header>
 
-      {!meta.hasText && (
-        <div className="border-b border-line bg-accent/30 px-4 py-2.5 text-[13px] leading-snug" role="note">
-          <b className="font-semibold">No text found in this PDF.</b> It looks like a scanned document, so Reading mode, search and narration are unavailable. You can still read the original pages. OCR support is planned as a future extension.
-        </div>
-      )}
+      {!meta.hasText && <OcrBanner book={meta} onDone={() => setLoadKey((k) => k + 1)} />}
 
       <div className="relative flex min-h-0 flex-1">
         {panel === 'toc' && (

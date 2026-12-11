@@ -83,7 +83,7 @@ async function run() {
         notify(
           meta.hasText
             ? { tone: 'success', message: `Added “${meta.title}” to your library.` }
-            : { tone: 'info', message: `Added “${meta.title}”. It has no text layer (likely scanned), so it opens as the original PDF and can't be narrated.` },
+            : { tone: 'info', message: `Added “${meta.title}”. It has no text layer (likely scanned), so it opens as the original PDF. Open it and choose “Read the pages” to add text.` },
         );
         removeLater(id, 2500);
       } catch (e) {
