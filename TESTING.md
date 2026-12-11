@@ -146,6 +146,9 @@ On 1.7.2: 2/8 (narration stopped, or stayed silent).
 ## Two quick skips with the screen locked (`tests/e2e_skip_rapid.py`, 7 checks, all passing)
 Sentences take 0.9 s to prepare. The second press lands while the first skip's sentence is still being prepared (drag the lock-screen progress bar, then skip), and also two plain skips back and forward. The audio element is sampled every 20 ms and must never be paused, emptied or muted; narration must carry on. On 1.7.2 it caught the element being reset.
 
+## OCR for scanned PDFs (`tests/e2e_ocr.py`, 10 checks, real Tesseract)
+Imports `scan-text.pdf` (page image only, from `make_samples.py`). Checks: the no-text banner appears; "Read the pages" finishes without an error and shows a progress bar; the book opens in Reading mode with the page's words; the text is still there after reopening; no request goes to any host other than the app's own; no page errors; the banner fits an iPhone 14 view. Cancel during a run was also checked with a short script in 1.7.4 (it stops cleanly and the book is unchanged); that check is not in the suite yet.
+
 ## Offline use (`tests/e2e_offline.py`, 17 checks, all passing)
 
 Served from a `/PDF-Flow/` subpath, as on GitHub Pages, with the browser's network switched off after the first visit.

@@ -194,7 +194,7 @@ function toBlocks(paras: Para[]): Block[] {
     .filter((b) => b.sentences.length > 0);
 }
 
-async function outlineStarts(pdf: PDFDocumentProxy): Promise<{ title: string; page: number }[]> {
+export async function outlineStarts(pdf: PDFDocumentProxy): Promise<{ title: string; page: number }[]> {
   try {
     const outline = await pdf.getOutline();
     if (!outline?.length) return [];
@@ -217,7 +217,7 @@ async function outlineStarts(pdf: PDFDocumentProxy): Promise<{ title: string; pa
   }
 }
 
-function splitChapters(blocks: Block[], starts: { title: string; page: number }[], pageCount: number): Chapter[] {
+export function splitChapters(blocks: Block[], starts: { title: string; page: number }[], pageCount: number): Chapter[] {
   if (!blocks.length) return [];
   if (starts.length >= 2) {
     const chapters: Chapter[] = [];
