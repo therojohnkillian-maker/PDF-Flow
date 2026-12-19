@@ -87,6 +87,11 @@ export const ENGINE_INFO: Record<NeuralId, { name: string; size: string; blurb: 
 const MIN_STALL_MS = 20_000;
 const MIN_WORKING_MS = 25_000;
 const MAX_STALL_MS = 60_000;
+/**
+ * After a restart, a fresh worker that is still on the same sentence when the limit comes is working, only
+ * slowly (the iPhone can slow it down with the screen locked). From then on each sentence gets this long.
+ */
+const PATIENT_MS = 120_000;
 const LOAD_STALL_MS = 180_000;
 /** At most this many automatic restarts in RESTART_WINDOW_MS before giving up. */
 const MAX_RESTARTS = 2;
@@ -111,6 +116,8 @@ class NeuralClient {
   /** Restarting a worker that stopped; sentences wait and are re-sent when it's ready. */
   private restarting = false;
   private restarts: number[] = [];
+  /** This device has shown it can be slow (see PATIENT_MS): wait longer before deciding the worker stopped. */
+  private patient = false;
 
   constructor(readonly id: NeuralId, private makeWorker: () => Worker) {}
 
@@ -146,6 +153,7 @@ class NeuralClient {
     }
     this.unload();
     this.restarts = [];
+    this.patient = false;
     this.loadingVoice = voice;
     this.set({ status: 'loading', loaded: 0, total: 0, error: undefined, step: 'Starting', stepAt: Date.now(), fromCache: undefined });
     const p = new Promise<void>((resolve, reject) => this.readyWaiters.push({ resolve, reject }));
@@ -173,7 +181,8 @@ class NeuralClient {
   /** How long to wait for the next sentence before deciding the worker has stopped. */
   private stallLimit(working: boolean): number {
     const override = lsNumber('pageflow:neuralStallMs');
-    if (override) return working ? override * 2 : override;
+    if (override) return this.patient ? override * 6 : working ? override * 2 : override;
+    if (this.patient) return PATIENT_MS;
     const first = this.pending.values().next().value as Job | undefined;
     const words = first ? first.text.split(/\s+/).length : 20;
     const expected = (words / 2.5 / Math.max(0.2, this.state.speed ?? 1)) * 1000;
@@ -186,7 +195,20 @@ class NeuralClient {
   private armJobs(working = false) {
     if (!this.pending.size || this.restarting) return this.disarm();
     if (this.timer) clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.restart('stopped responding'), this.stallLimit(working));
+    this.timer = setTimeout(() => this.onStall(), this.stallLimit(working));
+  }
+
+  /** No sentence came back in time. */
+  private onStall() {
+    const retried = [...this.pending.values()].some((j) => j.tries >= 1);
+    if (retried && !this.patient && this.state.status === 'ready') {
+      // A fresh worker loaded fine and is still on the sentence it was given again: it's working, just
+      // slowly. Restarting again or giving up would stop narration, so wait longer instead.
+      this.patient = true;
+      this.armJobs(true);
+      return;
+    }
+    this.restart('stopped responding');
   }
 
   /**
@@ -259,6 +281,8 @@ class NeuralClient {
         const samples = msg.samples as Float32Array;
         const rate = msg.sampleRate as number;
         const genMs = msg.genMs as number | undefined;
+        // Fast again (screen unlocked, say): back to the quick limits.
+        if (this.patient && genMs && genMs < MIN_STALL_MS / 2) this.patient = false;
         if (genMs && samples.length > rate * 0.5) {
           const s = samples.length / rate / (genMs / 1000);
           this.set({ speed: this.state.speed ? this.state.speed * 0.7 + s * 0.3 : s });

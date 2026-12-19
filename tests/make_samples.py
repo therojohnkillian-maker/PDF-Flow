@@ -84,3 +84,42 @@ c = canvas.Canvas(f"{out}/scan-text.pdf", pagesize=A4)
 c.drawImage(ImageReader("/tmp/scan-text-page.png"), 0, 0, width=A4[0], height=A4[1])
 c.showPage(); c.save()
 print("ok scan-text")
+
+# A three-page scanned book for OCR layout: two chapter headings in large type, a section heading in medium
+# type, body text, and a blank page between the chapters (which OCR should skip and count).
+big = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf", 64)
+mid = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf", 46)
+def scan_page(rows):
+    im = Image.new("RGB", (1240, 1754), "white")
+    dr = ImageDraw.Draw(im)
+    y = 150
+    for txt, f, gap in rows:
+        if txt: dr.text((110, y), txt, font=f, fill="black")
+        y += gap
+    return im
+pages = [
+    scan_page([
+        ("Chapter One: The Frost", big, 150),
+        ("The gardener kept a ledger of every frost, and each morning", font, 62),
+        ("she wrote the temperature beside the name of the tree it touched.", font, 62),
+        ("By the third week of February the orchard had gone quiet.", font, 62),
+        ("The pears were the last to wake, and the first to bruise.", font, 62),
+    ]),
+    Image.new("RGB", (1240, 1754), "white"),
+    scan_page([
+        ("Chapter Two: The Cutting", big, 150),
+        ("Her father never cut a branch without standing back first.", font, 62),
+        ("He said the wood told you where it wanted to be cut.", font, 110),
+        ("Spring Work", mid, 110),
+        ("In April the ladders came out of the barn again, one by one,", font, 62),
+        ("and the whole family climbed into the blossom to thin it.", font, 62),
+    ]),
+]
+c = canvas.Canvas(f"{out}/scan-book.pdf", pagesize=A4)
+for n, im in enumerate(pages):
+    path = f"/tmp/scan-book-{n}.png"
+    im.save(path)
+    c.drawImage(ImageReader(path), 0, 0, width=A4[0], height=A4[1])
+    c.showPage()
+c.save()
+print("ok scan-book")

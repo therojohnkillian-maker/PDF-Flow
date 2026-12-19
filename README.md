@@ -20,7 +20,7 @@ Live site (after the first deploy): `https://therojohnkillian-maker.github.io/PD
 | Library | Drag-and-drop or file picker import (PDF, EPUB), covers, continue reading, recent, sort, search, filter by format, delete |
 | PDF: Original | PDF.js rendering, lazy page rendering, zoom, fit width, full screen, page counter and jump, selectable text layer, search highlighting |
 | PDF: Reading mode | Text reconstruction (line grouping, header/footer removal, heading detection, paragraph joining, de-hyphenation), chapters from the PDF outline, large headings or page ranges. Switch modes without losing your place |
-| Scanned PDFs | Detected automatically. They open as original pages with a clear notice. OCR is a planned extension |
+| Scanned PDFs | Detected automatically. **Read the pages** reads them on this device with OCR (Tesseract, English), with chapter and section headings from the type size, and the book then reads, searches and narrates like any other. Pages with no readable text are counted and left out |
 | EPUB | EPUB 2 and 3, spine order, chapter names from the nav document or NCX, covers, headings, paragraphs, lists and quotes |
 | Reading preferences | Theme (light, sepia, dark), typeface (Literata, Lora, Georgia, Inter), size, line spacing, paragraph spacing, width, margins, alignment. Applied instantly and remembered |
 | Narration | Kokoro in a Web Worker with on-demand download and caching, sentence queue with prefetch, Web Speech fallback, manual engine choice, voice list from the active engine only, voice preview |
@@ -206,14 +206,14 @@ PAGEFLOW_URL=http://localhost:4174/PDF-Flow/ PAGEFLOW_SAMPLES=/tmp/pageflow-samp
 - **Summaries** are extractive. Quality depends on the text: well-structured non-fiction summarises best, and dialogue-heavy fiction less well.
 - **Storage** is per browser and per device, with no sync. Browsers may evict data under storage pressure; PageFlow asks for persistent storage to reduce this.
 - **Offline** needs one online visit first, and Kokoro needs one online narration to download. A new version appears after you choose Reload; until then the cached version keeps running.
-- **Scanned PDFs** have no text, so they can't be narrated or searched yet.
+- **Scanned PDFs** need **Read the pages** (OCR) before they can be narrated or searched. OCR is English only, reads clean printed pages best, and finds headings only when they're printed noticeably larger than the body text.
 - **Background playback** is built for iOS's rules but can't be reproduced in Playwright; it needs checking on the iPhone (lock the screen across a chapter boundary, use the lock-screen controls, take a call). Browser voices are not expected to play in the background.
 - **Piper and Kitten** have been checked with the real models in Chrome and in Playwright's WebKit (iPhone 13 profile) on GitHub, not on a real iPhone. In Playwright's WebKit their saved downloads were not found after a reload; this needs checking on the iPhone (the status card says "Loaded from this device" when the saved copy is used).
 - **Piper voice licences** vary by voice (each voice keeps the licence of its recordings). Check each voice's MODEL_CARD on Hugging Face before redistributing.
 
 ## Future enhancements
 
-OCR for scanned PDFs (Tesseract.js in a worker), optional abstractive (rewritten) summaries from a small on-device language model, Markdown export of notes, word-level highlighting from model timestamps, EPUB images, export/import of notes, more Kokoro languages, and audio export of chapters.
+OCR in more languages, optional abstractive (rewritten) summaries from a small on-device language model, Markdown export of notes, word-level highlighting from model timestamps, EPUB images, export/import of notes, more Kokoro languages, and audio export of chapters.
 
 ## Dependencies and licences
 
