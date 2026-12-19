@@ -289,7 +289,7 @@ export default function ReaderPage() {
   const startNarration = (loc: Loc = topLoc.current) => {
     if (!meta || !content) return;
     if (!meta.hasText) {
-      toast('This PDF has no text layer, so it cannot be read aloud. OCR support is planned for a future version.', 'error');
+      toast('This PDF has no text yet, so it can’t be read aloud. Use Read the pages at the top to add its text first.', 'error');
       return;
     }
     if (p.book?.id === id && p.status !== 'idle' && p.status !== 'error' && loc === topLoc.current) {

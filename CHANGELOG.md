@@ -2,6 +2,23 @@
 
 Each version lives on its own branch, `release/vX.Y.Z`. Restore any version by deploying its branch (see RELEASING.md).
 
+## 1.7.7 (`release/v1.7.7`)
+- **Faster narration on older devices.** Kokoro is the most natural voice but, on WebAssembly, can generate speech slower than it plays (about 0.4× real time on GitHub's test machines, slower on old laptops and phones), so narration pauses between sentences. Piper (2.7–4×) and Kitten (1.7–2×) keep up on the same hardware.
+  - When narration has to wait because Kokoro is slower than real time on this device, the player says so, with this device's speed, and offers **Use Piper**, which switches in one tap and carries on from the same sentence. It's shown once per device.
+  - Settings › Narration: the "slower than real time" card now offers Piper and Kitten as well as browser voices.
+- Tests: `e2e_slow_kokoro_hint.py` (9 checks); `e2e_kokoro_preview.py` checks the new buttons.
+
+## 1.7.6 (`release/v1.7.6`)
+- **Headings in scanned books.** OCR now finds headings by the size of the printed type, as Reading mode does for PDFs with text: titles printed about 1.5× the body size become chapter headings, and about 1.25× section headings. Without an outline, a scanned book is split into chapters at its chapter headings and the chapters are named after them, instead of "Pages 1–10".
+- **Skipped pages are counted.** When OCR finishes, a notice says how many pages had no readable text (blank or too faint) and were left out. The count is also kept with the book.
+- Fix: pressing Listen on a scanned PDF still said OCR was planned. It now points to Read the pages.
+- README: scanned PDFs and OCR described as they work now.
+- Tests: `e2e_ocr_layout.py` (11 checks) runs the real engine on a new three-page sample, `scan-book.pdf`.
+
+## 1.7.5 (`release/v1.7.5`)
+- Fix: with the screen locked, an iPhone can run Piper or Kitten much more slowly (background limits, Low Power Mode, heat). PageFlow restarted the voice engine and then stopped with "stopped responding", although every sentence was still coming. Now, when a freshly restarted engine is still working on the same sentence, PageFlow waits up to 2 minutes per sentence instead of giving up, and goes back to the quick limits once sentences come back fast again.
+- Tests: `e2e_slow_engine.py` (5 checks; fails 2 of 5 on 1.7.4's engine code).
+
 ## 1.7.4 (`release/v1.7.4`)
 - **OCR for scanned PDFs.** A PDF with no text layer now offers "Read the pages". PageFlow reads each page on this device with Tesseract (English), then the book opens in Reading mode, with search, narration and summaries, and the text is kept after reloading.
   - Nothing leaves the device. The text engine, its English language data (about 7 MB in all) are served from PageFlow's own site and downloaded only when OCR first runs. They are not in the offline precache.

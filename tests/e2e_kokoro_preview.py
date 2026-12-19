@@ -154,6 +154,7 @@ with sync_playwright() as p:
     slow = sp.inner_text("[data-kokoro-slow]")
     check("slow device: says Kokoro is slower than real time", "slower than real time" in slow and "0.5×" in slow, slow[:80])
     check("slow device on iPhone: explains Premium/Enhanced voices", "Premium or Enhanced" in slow and "Spoken Content" in slow)
+    check("slow device: offers the faster Piper and Kitten engines", sp.locator("[data-kokoro-slow] button:has-text('Use Piper')").count() == 1 and sp.locator("[data-kokoro-slow] button:has-text('Use Kitten')").count() == 1)
     sp.locator("[data-kokoro-slow]").scroll_into_view_if_needed()
     sp.screenshot(path=SHOTS + "p2-slow-device.png")
     sp.click("[data-kokoro-slow] button:has-text('Use browser voices')")

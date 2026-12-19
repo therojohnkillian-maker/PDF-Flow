@@ -6,13 +6,28 @@ import { MobileTabBar } from './MobileTabBar';
 import { MiniPlayer } from '../audio/MiniPlayer';
 import { usePlayer } from '../../hooks/useStores';
 import { player } from '../../services/player/PlayerService';
+import { useSettings } from '../../hooks/useSettings';
+import { ENGINE_INFO } from '../../services/tts/neuralClient';
 
 function PlayerNotice() {
-  const { notice } = usePlayer();
+  const { notice, fasterEngine } = usePlayer();
+  const { update } = useSettings();
   if (!notice) return null;
   return (
     <div role="status" className="flex items-start gap-3 border-t border-line bg-accent/40 px-4 py-2 text-[12.5px] text-ink">
       <span className="flex-1 leading-snug">{notice}</span>
+      {fasterEngine && (
+        <button
+          className="shrink-0 rounded-full bg-primary px-3 py-1 text-[12px] font-medium text-onprimary hover:opacity-90"
+          data-faster-engine={fasterEngine}
+          onClick={() => {
+            player.dismissNotice();
+            update({ engine: fasterEngine });
+          }}
+        >
+          Use {ENGINE_INFO[fasterEngine].name}
+        </button>
+      )}
       <button aria-label="Dismiss" onClick={() => player.dismissNotice()} className="text-muted hover:text-ink">
         <X size={15} />
       </button>

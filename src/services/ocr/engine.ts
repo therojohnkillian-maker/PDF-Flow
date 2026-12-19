@@ -46,11 +46,29 @@ export function ensureEngine(onStatus?: (s: EngineStatus) => void): Promise<Tess
   return engine;
 }
 
-/** Recognise one rendered page. Returns the text (paragraphs separated by blank lines) and a 0–100 confidence. */
-export async function recognizeCanvas(canvas: HTMLCanvasElement, onStatus?: (s: EngineStatus) => void): Promise<{ text: string; confidence: number }> {
+/** One recognised line, as much of it as the heading detection needs. */
+export interface OcrLine {
+  text: string;
+  bbox: { y0: number; y1: number };
+  rowAttributes?: { rowHeight?: number };
+}
+
+/** The page layout: blocks of paragraphs of lines, in reading order. */
+export interface OcrLayoutBlock {
+  paragraphs: { lines: OcrLine[] }[];
+}
+
+/**
+ * Recognise one rendered page. Returns the text (paragraphs separated by blank lines), a 0–100 confidence
+ * and the layout (paragraphs with their lines' sizes), which is null if the engine didn't report it.
+ */
+export async function recognizeCanvas(
+  canvas: HTMLCanvasElement,
+  onStatus?: (s: EngineStatus) => void,
+): Promise<{ text: string; confidence: number; blocks: OcrLayoutBlock[] | null }> {
   const worker = await ensureEngine(onStatus);
-  const { data } = await worker.recognize(canvas);
-  return { text: data.text, confidence: data.confidence };
+  const { data } = await worker.recognize(canvas, {}, { text: true, blocks: true });
+  return { text: data.text, confidence: data.confidence, blocks: (data.blocks as OcrLayoutBlock[] | null) ?? null };
 }
 
 /** Free the engine's memory (after a run, or when the user leaves). */
