@@ -2,6 +2,12 @@
 
 Each version lives on its own branch, `release/vX.Y.Z`. Restore any version by deploying its branch (see RELEASING.md).
 
+## 1.7.7 (`release/v1.7.7`)
+- **Faster narration on older devices.** Kokoro is the most natural voice but, on WebAssembly, can generate speech slower than it plays (about 0.4× real time on GitHub's test machines, slower on old laptops and phones), so narration pauses between sentences. Piper (2.7–4×) and Kitten (1.7–2×) keep up on the same hardware.
+  - When narration has to wait because Kokoro is slower than real time on this device, the player says so, with this device's speed, and offers **Use Piper**, which switches in one tap and carries on from the same sentence. It's shown once per device.
+  - Settings › Narration: the "slower than real time" card now offers Piper and Kitten as well as browser voices.
+- Tests: `e2e_slow_kokoro_hint.py` (9 checks); `e2e_kokoro_preview.py` checks the new buttons.
+
 ## 1.7.6 (`release/v1.7.6`)
 - **Headings in scanned books.** OCR now finds headings by the size of the printed type, as Reading mode does for PDFs with text: titles printed about 1.5× the body size become chapter headings, and about 1.25× section headings. Without an outline, a scanned book is split into chapters at its chapter headings and the chapters are named after them, instead of "Pages 1–10".
 - **Skipped pages are counted.** When OCR finishes, a notice says how many pages had no readable text (blank or too faint) and were left out. The count is also kept with the book.

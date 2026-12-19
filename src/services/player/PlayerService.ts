@@ -40,6 +40,8 @@ export interface PlayerState {
   sleepEndsAt?: number;
   error?: string;
   notice?: string;
+  /** With a notice that Kokoro can't keep up here: the faster engine to offer (one tap switches to it). */
+  fasterEngine?: 'piper' | 'kitten';
 }
 
 interface Unit {
@@ -50,6 +52,10 @@ interface Unit {
 
 const CHARS_PER_SECOND = 14.5;
 const PREFETCH = 3;
+/** Below this speed (seconds of speech per second of work), Kokoro can't keep up even with sentences prepared ahead. */
+const SLOW_KOKORO = 0.9;
+/** Set once the "Kokoro is slower than real time" notice has been shown on this device, so it's shown only once. */
+const SLOW_HINT_KEY = 'pageflow:slowKokoroHint';
 const SILENT_WAV = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAACABAAZGF0YQAAAAA=';
 
 const estimate = (text: string) => Math.max(0.6, text.length / CHARS_PER_SECOND);
@@ -162,6 +168,8 @@ class PlayerService {
     };
   };
   private set(patch: Partial<PlayerState>) {
+    // A new notice replaces the old one together with its button.
+    if ('notice' in patch && !('fasterEngine' in patch)) patch = { ...patch, fasterEngine: undefined };
     this.state = { ...this.state, ...patch };
     this.listeners.forEach((l) => l());
   }
@@ -530,7 +538,27 @@ class PlayerService {
   }
 
   dismissNotice() {
-    this.set({ notice: undefined });
+    this.set({ notice: undefined, fasterEngine: undefined });
+  }
+
+  /**
+   * Narration had to wait for a sentence. When Kokoro is the reason (slower than real time on this device),
+   * say so once and offer Piper, which is several times faster on the same hardware.
+   */
+  private maybeSuggestFaster() {
+    if (this.state.engine !== 'kokoro' || isHidden()) return;
+    const speed = kokoro.getState().speed;
+    if (speed === undefined || speed >= SLOW_KOKORO) return;
+    try {
+      if (localStorage.getItem(SLOW_HINT_KEY)) return;
+      localStorage.setItem(SLOW_HINT_KEY, '1');
+    } catch {
+      return; // storage unavailable: don't risk showing it on every sentence
+    }
+    this.set({
+      notice: `Kokoro is slower than real time on this device (${speed.toFixed(1)}×), so narration pauses while sentences are prepared. Piper is several times faster here and downloads once (63 MB).`,
+      fasterEngine: 'piper',
+    });
   }
 
   // ---------- Engines ----------
@@ -693,7 +721,9 @@ class PlayerService {
     let audio: GeneratedAudio;
     // Narration is continuing but this sentence isn't ready yet: keep the audio element playing (silence)
     // so iOS doesn't suspend PageFlow while it's generated.
+    const waiting = !this.readyKeys.has(this.currentKey()) && this.state.status === 'playing';
     if (!this.readyKeys.has(this.currentKey()) && (this.keepAliveOn || this.state.status === 'playing') && this.unlocked) this.startKeepAlive();
+    if (waiting) this.maybeSuggestFaster();
     // Only show "Preparing" when the next sentence is genuinely not ready. Prefetched sentences resolve at
     // once, and flipping the status for a few milliseconds made the play button flash a spinner.
     const showBusy = this.state.status === 'playing' ? setTimeout(() => {

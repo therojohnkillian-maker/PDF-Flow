@@ -152,6 +152,9 @@ Imports `scan-text.pdf` (page image only, from `make_samples.py`). Checks: the n
 ## OCR layout (`tests/e2e_ocr_layout.py`, 11 checks, real Tesseract)
 Imports `scan-book.pdf`: three page images with two chapter titles in large type, a section heading in medium type, body text, and a blank middle page. Checks: OCR finishes; a notice says 1 page had no readable text; the chapter titles become chapter headings and split the book into two chapters named after them; the medium heading becomes a section heading; body text stays in paragraphs and headings aren't merged into them; no page errors.
 
+## Kokoro slower than real time (`tests/e2e_slow_kokoro_hint.py`, 9 checks)
+Desktop, stand-in Kokoro worker at 0.4× real time and a quick stand-in Piper. Checks: the player's notice says Kokoro is slower than real time with this device's speed and offers Piper; the button switches the engine and narration carries on in Piper; the notice goes away and isn't shown again on the same device; with Kokoro at 5× there's no notice; no page errors.
+
 ## A slow engine on a locked iPhone (`tests/e2e_slow_engine.py`, 5 checks)
 iPhone 14 view, stand-in Piper worker that slows from 3× to 0.3× real time while the page is hidden. Narration must keep going, with at most one restart, no failure, and the audio element playing. On 1.7.4's engine code: 3/5.
 

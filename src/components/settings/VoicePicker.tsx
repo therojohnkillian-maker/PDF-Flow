@@ -288,14 +288,22 @@ export function VoicePicker() {
         <div className="rounded-xl border border-line bg-surface p-3 text-xs leading-relaxed" role="note" data-kokoro-slow>
           <p className="font-semibold text-ink">Kokoro is slower than real time on this device ({k.speed.toFixed(1)}×).</p>
           <p className="mt-1 text-muted">
-            It works, but narration will pause while each sentence is prepared.
+            It works, but narration will pause while each sentence is prepared. For uninterrupted listening, choose Piper or Kitten: they generate speech several times faster than Kokoro on the same device, and download once.
             {isAppleMobile()
-              ? ` For uninterrupted listening, choose Browser voices and pick a Premium or Enhanced voice. They sound natural, start instantly and work offline. ${IOS_PREMIUM_HELP}`
-              : ' For uninterrupted listening, choose Browser voices, or use Kokoro on a computer with WebGPU.'}
+              ? ` Browser voices are another option: pick a Premium or Enhanced voice. They sound natural, start instantly and work offline. ${IOS_PREMIUM_HELP}`
+              : ' Browser voices start instantly, and Kokoro keeps up on a computer with WebGPU.'}
           </p>
-          <button className="btn-soft mt-2" onClick={() => update({ engine: 'webspeech' })}>
-            Use browser voices
-          </button>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button className="btn-soft" onClick={() => update({ engine: 'piper' })}>
+              Use Piper
+            </button>
+            <button className="btn-soft" onClick={() => update({ engine: 'kitten' })}>
+              Use Kitten
+            </button>
+            <button className="btn-soft" onClick={() => update({ engine: 'webspeech' })}>
+              Use browser voices
+            </button>
+          </div>
         </div>
       )}
       {!showKokoro && isAppleMobile() && webVoices.length > 0 && !webVoices.some((v) => v.grade === 'Premium' || v.grade === 'Enhanced') && (
