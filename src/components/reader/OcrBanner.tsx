@@ -5,6 +5,7 @@ import { runOcr, saveOcrText, type OcrProgress } from '../../services/ocr/runOcr
 import { stopEngine } from '../../services/ocr/engine';
 import { isAbort } from '../../services/importer';
 import { storage } from '../../services/storage/db';
+import { useToast } from '../common/Toast';
 
 interface Props {
   book: BookMeta;
@@ -18,6 +19,7 @@ export function OcrBanner({ book, onDone }: Props) {
   const [progress, setProgress] = useState<OcrProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
+  const toast = useToast();
 
   useEffect(
     () => () => {
@@ -37,6 +39,13 @@ export function OcrBanner({ book, onDone }: Props) {
       const result = await runOcr(book, setProgress, ctl.signal);
       await saveOcrText(book, result);
       await storage.savePosition({ bookId: book.id, chapter: 0, block: 0, sentence: 0, viewMode: 'reading', updatedAt: Date.now() });
+      const skipped = result.blankPages;
+      toast(
+        skipped
+          ? `The pages are read. ${skipped} ${skipped === 1 ? 'page had' : 'pages had'} no readable text (blank or too faint) and ${skipped === 1 ? 'was' : 'were'} left out.`
+          : 'The pages are read.',
+        'success',
+      );
       // The reader loads the book again as readable text, so this banner goes away.
       onDone();
     } catch (e) {

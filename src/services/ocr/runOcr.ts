@@ -7,8 +7,8 @@ import { abortError } from '../importer';
 import { openPdf } from '../pdf/pdfjs';
 import { outlineStarts, splitChapters } from '../pdf/extract';
 import { cleanText, splitSentences } from '../../utils/text';
-import { stopEngine, recognizeCanvas, type EngineStatus } from './engine';
-import type { Block, BookContent, BookMeta, Chapter } from '../../types';
+import { stopEngine, recognizeCanvas, type EngineStatus, type OcrLayoutBlock } from './engine';
+import type { Block, BlockType, BookContent, BookMeta, Chapter } from '../../types';
 
 /** About 200 dpi for a letter-size page; smaller pages get a bigger scale, huge ones are capped so a phone can hold them. */
 const TARGET_SIDE = 2200;
@@ -42,6 +42,79 @@ export function paragraphsOf(text: string): string[] {
     });
 }
 
+/** A paragraph read from one page, with the size of its lines so headings can be told apart. */
+export interface OcrPara {
+  text: string;
+  page: number;
+  /** Median line height in PDF points (0 when the engine gave no layout). */
+  size: number;
+  lines: number;
+}
+
+function median(values: number[]): number {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+/**
+ * The paragraphs of one page. With the engine's layout, each paragraph keeps its line height (divided by the
+ * drawing scale, so pages drawn at different scales compare); without it, the plain text is split on blank lines.
+ */
+export function pageParagraphs(text: string, blocks: OcrLayoutBlock[] | null | undefined, page: number, scale: number): OcrPara[] {
+  if (!blocks?.length) return paragraphsOf(text).map((t) => ({ text: t, page, size: 0, lines: 1 }));
+  const out: OcrPara[] = [];
+  for (const block of blocks) {
+    for (const para of block.paragraphs ?? []) {
+      const lines = (para.lines ?? []).filter((l) => l.text.trim());
+      if (!lines.length) continue;
+      const [clean] = paragraphsOf(lines.map((l) => l.text.trim()).join('\n'));
+      if (!clean) continue;
+      const heights = lines.map((l) => (l.rowAttributes?.rowHeight || l.bbox.y1 - l.bbox.y0) / scale).filter((h) => h > 0);
+      out.push({ text: clean, page, size: median(heights), lines: lines.length });
+    }
+  }
+  return out;
+}
+
+/**
+ * Headings, by line height against the body text, like Reading mode does for PDFs with text: about 1.55× the
+ * body is a chapter heading (h1), about 1.25× a section heading (h2). A heading is at most three lines and short.
+ */
+export function classifyParagraphs(paras: OcrPara[]): BlockType[] {
+  // Body size: the lines of paragraphs with more than one line (headings rarely wrap), else every paragraph.
+  const multi = paras.filter((p) => p.size > 0 && p.lines > 1).flatMap((p) => Array<number>(p.lines).fill(p.size));
+  const body = median(multi.length ? multi : paras.filter((p) => p.size > 0).map((p) => p.size));
+  return paras.map((p) => {
+    if (!body || !p.size || p.lines > 3 || p.text.length >= 140) return 'p';
+    // A full sentence in large type (a pull quote, say) isn't a heading.
+    if (/[.!?]["”’]?$/.test(p.text) && p.text.split(/\s+/).length > 8) return 'p';
+    const ratio = p.size / body;
+    return ratio >= 1.55 ? 'h1' : ratio >= 1.25 ? 'h2' : 'p';
+  });
+}
+
+/** Paragraphs to reader blocks: headings are one line each, and a title split over two paragraphs is joined. */
+export function ocrBlocks(paras: OcrPara[]): Block[] {
+  const types = classifyParagraphs(paras);
+  const blocks: Block[] = [];
+  paras.forEach((p, i) => {
+    const type = types[i];
+    const last = blocks[blocks.length - 1];
+    if (type !== 'p') {
+      const title = cleanText(p.text);
+      if (last && last.type === type && last.page === p.page && last.sentences[0].length + title.length < 160) {
+        last.sentences = [`${last.sentences[0]} ${title}`];
+      } else if (title) blocks.push({ type, page: p.page, sentences: [title] });
+      return;
+    }
+    const sentences = splitSentences(p.text);
+    if (sentences.length) blocks.push({ type: 'p', page: p.page, sentences });
+  });
+  return blocks;
+}
+
 const yieldToUi = () => new Promise((r) => setTimeout(r, 0));
 
 /**
@@ -57,8 +130,7 @@ export async function runOcr(
   if (!blob) throw new Error('The original PDF is no longer on this device, so it can’t be read.');
   const pdf = await openPdf(await blob.arrayBuffer());
   const total = pdf.numPages;
-  const blocks: Block[] = [];
-  let sentenceCount = 0;
+  const paras: OcrPara[] = [];
   let confidenceSum = 0;
   let confidencePages = 0;
   let blankPages = 0;
@@ -70,7 +142,8 @@ export async function runOcr(
       const page = await pdf.getPage(i);
       const base = page.getViewport({ scale: 1 });
       const scale = Math.min(MAX_SCALE, TARGET_SIDE / Math.max(base.width, base.height, 1), 2.5);
-      const viewport = page.getViewport({ scale: Math.max(scale, 1) });
+      const drawScale = Math.max(scale, 1);
+      const viewport = page.getViewport({ scale: drawScale });
       const canvas = document.createElement('canvas');
       canvas.width = Math.floor(viewport.width);
       canvas.height = Math.floor(viewport.height);
@@ -83,32 +156,28 @@ export async function runOcr(
       const onStatus = (s: EngineStatus) => {
         engineLabel = s.label;
       };
-      const { text, confidence } = await recognizeCanvas(canvas, onStatus);
+      const { text, confidence, blocks: layout } = await recognizeCanvas(canvas, onStatus);
       canvas.width = 0;
       canvas.height = 0;
-      const paras = paragraphsOf(text);
-      if (!paras.length) blankPages++;
+      const pageParas = pageParagraphs(text, layout, i - 1, drawScale);
+      if (!pageParas.length) blankPages++;
       else {
         confidenceSum += confidence;
         confidencePages++;
-      }
-      for (const p of paras) {
-        const sentences = splitSentences(p);
-        if (!sentences.length) continue;
-        blocks.push({ type: 'p', page: i - 1, sentences });
-        sentenceCount += sentences.length;
+        paras.push(...pageParas);
       }
       onProgress({ done: i, total, label: `Reading page ${i} of ${total}` });
       await yieldToUi();
     }
     if (signal.aborted) throw abortError();
+    const blocks = ocrBlocks(paras);
     if (!blocks.length) {
       throw new Error('No readable text was found. The pages may be blank or too faint, or the text may not be English, which is the only language supported for now.');
     }
     const chapters = splitChapters(blocks, await outlineStarts(pdf), total);
     return {
       chapters,
-      sentenceCount,
+      sentenceCount: blocks.reduce((n, b) => n + b.sentences.length, 0),
       pageCount: total,
       confidence: confidencePages ? Math.round(confidenceSum / confidencePages) : 0,
       blankPages,
@@ -127,5 +196,6 @@ export async function saveOcrText(book: BookMeta, result: OcrResult) {
     ocr: true,
     chapterCount: result.chapters.length,
     sentenceCount: result.sentenceCount,
+    ocrSkippedPages: result.blankPages,
   });
 }

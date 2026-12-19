@@ -39,6 +39,8 @@ export interface BookMeta {
   hasText: boolean;
   /** The text was read from a scanned PDF with OCR on this device. */
   ocr?: boolean;
+  /** Pages OCR found no readable text on (blank, or too faint), which were left out. */
+  ocrSkippedPages?: number;
   /** 0..1 */
   progress: number;
   /** Was the book last used for listening rather than reading? */

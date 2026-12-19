@@ -149,6 +149,12 @@ Sentences take 0.9 s to prepare. The second press lands while the first skip's s
 ## OCR for scanned PDFs (`tests/e2e_ocr.py`, 10 checks, real Tesseract)
 Imports `scan-text.pdf` (page image only, from `make_samples.py`). Checks: the no-text banner appears; "Read the pages" finishes without an error and shows a progress bar; the book opens in Reading mode with the page's words; the text is still there after reopening; no request goes to any host other than the app's own; no page errors; the banner fits an iPhone 14 view. Cancel during a run was also checked with a short script in 1.7.4 (it stops cleanly and the book is unchanged); that check is not in the suite yet.
 
+## OCR layout (`tests/e2e_ocr_layout.py`, 11 checks, real Tesseract)
+Imports `scan-book.pdf`: three page images with two chapter titles in large type, a section heading in medium type, body text, and a blank middle page. Checks: OCR finishes; a notice says 1 page had no readable text; the chapter titles become chapter headings and split the book into two chapters named after them; the medium heading becomes a section heading; body text stays in paragraphs and headings aren't merged into them; no page errors.
+
+## A slow engine on a locked iPhone (`tests/e2e_slow_engine.py`, 5 checks)
+iPhone 14 view, stand-in Piper worker that slows from 3× to 0.3× real time while the page is hidden. Narration must keep going, with at most one restart, no failure, and the audio element playing. On 1.7.4's engine code: 3/5.
+
 ## Offline use (`tests/e2e_offline.py`, 17 checks, all passing)
 
 Served from a `/PDF-Flow/` subpath, as on GitHub Pages, with the browser's network switched off after the first visit.
