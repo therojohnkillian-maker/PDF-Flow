@@ -2,6 +2,10 @@
 
 Each version lives on its own branch, `release/vX.Y.Z`. Restore any version by deploying its branch (see RELEASING.md).
 
+## 1.7.5 (`release/v1.7.5`)
+- Fix: with the screen locked, an iPhone can run Piper or Kitten much more slowly (background limits, Low Power Mode, heat). PageFlow restarted the voice engine and then stopped with "stopped responding", although every sentence was still coming. Now, when a freshly restarted engine is still working on the same sentence, PageFlow waits up to 2 minutes per sentence instead of giving up, and goes back to the quick limits once sentences come back fast again.
+- Tests: `e2e_slow_engine.py` (5 checks; fails 2 of 5 on 1.7.4's engine code).
+
 ## 1.7.4 (`release/v1.7.4`)
 - **OCR for scanned PDFs.** A PDF with no text layer now offers "Read the pages". PageFlow reads each page on this device with Tesseract (English), then the book opens in Reading mode, with search, narration and summaries, and the text is kept after reloading.
   - Nothing leaves the device. The text engine, its English language data (about 7 MB in all) are served from PageFlow's own site and downloaded only when OCR first runs. They are not in the offline precache.
