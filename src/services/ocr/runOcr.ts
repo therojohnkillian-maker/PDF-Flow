@@ -7,7 +7,7 @@ import { abortError } from '../importer';
 import { openPdf } from '../pdf/pdfjs';
 import { outlineStarts, splitChapters } from '../pdf/extract';
 import { cleanText, splitSentences } from '../../utils/text';
-import { stopEngine, recognizeCanvas, type EngineStatus, type OcrLayoutBlock } from './engine';
+import { stopEngine, recognizeCanvas, type EngineStatus, type OcrLayoutBlock, type OcrLine } from './engine';
 import type { Block, BlockType, BookContent, BookMeta, Chapter } from '../../types';
 
 /** About 200 dpi for a letter-size page; smaller pages get a bigger scale, huge ones are capped so a phone can hold them. */
@@ -51,6 +51,9 @@ export interface OcrPara {
   lines: number;
 }
 
+/** A change in line height at least this big (the smallest heading step) starts a new paragraph. */
+const SIZE_STEP = 1.25;
+
 function median(values: number[]): number {
   if (!values.length) return 0;
   const sorted = [...values].sort((a, b) => a - b);
@@ -65,14 +68,26 @@ function median(values: number[]): number {
 export function pageParagraphs(text: string, blocks: OcrLayoutBlock[] | null | undefined, page: number, scale: number): OcrPara[] {
   if (!blocks?.length) return paragraphsOf(text).map((t) => ({ text: t, page, size: 0, lines: 1 }));
   const out: OcrPara[] = [];
+  const heightOf = (l: OcrLine) => Math.max(0, (l.rowAttributes?.rowHeight || l.bbox.y1 - l.bbox.y0) / scale);
   for (const block of blocks) {
     for (const para of block.paragraphs ?? []) {
       const lines = (para.lines ?? []).filter((l) => l.text.trim());
-      if (!lines.length) continue;
-      const [clean] = paragraphsOf(lines.map((l) => l.text.trim()).join('\n'));
-      if (!clean) continue;
-      const heights = lines.map((l) => (l.rowAttributes?.rowHeight || l.bbox.y1 - l.bbox.y0) / scale).filter((h) => h > 0);
-      out.push({ text: clean, page, size: median(heights), lines: lines.length });
+      // The engine can put a heading in the same paragraph as the text before or after it. Split wherever
+      // the type size changes as much as a heading's does, so each run of lines has one size.
+      const runs: OcrLine[][] = [];
+      for (const l of lines) {
+        const run = runs[runs.length - 1];
+        const prev = run?.[run.length - 1];
+        const a = prev ? heightOf(prev) : 0;
+        const b = heightOf(l);
+        if (run && (!a || !b || Math.max(a, b) / Math.min(a, b) < SIZE_STEP)) run.push(l);
+        else runs.push([l]);
+      }
+      for (const run of runs) {
+        const [clean] = paragraphsOf(run.map((l) => l.text.trim()).join('\n'));
+        if (!clean) continue;
+        out.push({ text: clean, page, size: median(run.map(heightOf).filter((h) => h > 0)), lines: run.length });
+      }
     }
   }
   return out;
